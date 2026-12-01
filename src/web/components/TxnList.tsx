@@ -4,10 +4,14 @@ import { listMerchant } from "../../shared/gift.js";
 import type { CategoryTree } from "../categories.js";
 import { formatDate, formatMoney } from "../format.js";
 import { parseQuery, TxnSearch } from "../search.js";
+import { marks, type RecurringRule } from "../recurring.js";
+import { RepeatIcon } from "./Recurring.js";
 import { GiftIcon } from "./GiftSheet.js";
 import { Hl, SearchIcon } from "./search-parts.js";
 
 interface Props {
+  /** Merchant keys a recurring rule marks. */
+  recurring?: ReadonlyMap<string, RecurringRule>;
   /** Every transaction in the selection, newest first. */
   items: TxnDto[];
   /** Until the transactions arrive. */
@@ -74,7 +78,7 @@ const PAGE = 100;
  * is spread out, a page at a time as the list scrolls. Give it a new `key` for a new selection,
  * so it starts again from the first page.
  */
-export function TxnList({ items, loading, categories, flash, search, scope, onSearch, onOpen }: Props) {
+export function TxnList({ items, loading, categories, flash, search, scope, onSearch, onOpen, recurring }: Props) {
   const sentinel = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const section = useRef<HTMLElement>(null);
@@ -243,11 +247,16 @@ export function TxnList({ items, loading, categories, flash, search, scope, onSe
                     <span className={`txn-amount ${flow}`}>
                       <Hl text={amount} terms={terms} />
                     </span>
-                    {/* Pending (and recurring) under the amount; who categorized it, and Gift, by the category. */}
+                    {/* Pending and recurring under the amount; who categorized it, and Gift, by the category. */}
                     <span className="txn-marks">
                       {t.pending && (
                         <span className="prov prov-pending" data-marker="pending">
                           Pending
+                        </span>
+                      )}
+                      {recurring && marks(recurring, t) && (
+                        <span className="prov prov-recurring" title="A recurring charge" data-marker="recurring">
+                          <RepeatIcon /> Recurring
                         </span>
                       )}
                     </span>

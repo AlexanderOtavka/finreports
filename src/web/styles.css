@@ -32,6 +32,7 @@
   --prov-rule: #00809f;
   --prov-pending: #b35c00;
   --prov-gift: #c2185b;
+  --prov-recurring: #9c6a00;
   --error: #dd4b39;
   --navbar: #3c8dbc;
   --logo: #367fa9;
@@ -82,6 +83,7 @@
     --prov-rule: #4fc8e8;
     --prov-pending: #f0a43a;
     --prov-gift: #f06292;
+    --prov-recurring: #f2c14e;
     --error: #e0756a;
     --navbar: #282c30;
     --logo: #282c30;
@@ -1118,6 +1120,9 @@ a {
 .prov-gift {
   --prov: var(--prov-gift);
 }
+.prov-recurring {
+  --prov: var(--prov-recurring);
+}
 /*
  * An icon in a marker: its drawing as tall as a capital and level with one, from the baseline to
  * the cap height (measured on the gift icon).
@@ -1126,6 +1131,15 @@ a {
   width: 1.03em;
   height: 1.03em;
   vertical-align: -0.1em;
+}
+/*
+ * The recurring icon is wider than tall, its viewBox cropped to the ink: the same height as the
+ * gift's drawing, the width from the viewBox, the bottom bar on the baseline.
+ */
+.prov .repeat-icon {
+  width: auto;
+  height: 0.775em;
+  vertical-align: 0;
 }
 .txn-amount {
   font-variant-numeric: tabular-nums;
@@ -2056,4 +2070,204 @@ a {
   margin: 0 0 0.25rem;
   font-size: 0.82rem;
   color: var(--text-3);
+}
+
+/* --- Recurring (prototype) ------------------------------------------------------------------ */
+
+:root {
+  --recurring: #9c6a00;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --recurring: #f2c14e;
+  }
+}
+/*
+ * The recurring icon, the same wherever it is: as tall as the gift's drawing in a marker (the
+ * capitals, near enough), its bottom bar on the baseline. The width follows from the viewBox.
+ */
+.repeat-icon {
+  flex: none;
+  width: auto;
+  height: 0.775em;
+  vertical-align: 0;
+}
+.rules-section-head h2 .repeat-icon,
+.rec-card-head h2 .repeat-icon {
+  color: var(--recurring);
+  margin-right: 0.25em;
+}
+.rec-head-total {
+  color: var(--text);
+}
+.rec-subhead {
+  margin: 0;
+  padding: 0.5rem 0.75rem 0.15rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.rec-subhead + .builder-list {
+  border-top: 0;
+}
+.rec-next {
+  font-size: 0.8rem;
+}
+.rec-strip {
+  display: block;
+  width: 100%;
+  height: 12px;
+  margin: 0.2rem 0 0.1rem;
+}
+.rec-strip-base {
+  stroke: var(--border);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+.rec-strip-tick {
+  fill: var(--recurring);
+}
+
+/* The sheet. */
+.rec-cadences {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.rec-cadences .chip {
+  border-radius: 999px;
+}
+.rec-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.rec-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  background: var(--surface-2);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.6rem;
+  font-size: 0.78rem;
+}
+.rec-stat {
+  font-size: 1.05rem;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.rec-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 56px;
+  padding: 0 0.1rem;
+  border-bottom: 1px solid var(--border);
+}
+.rec-bar {
+  flex: 1;
+  background: var(--recurring);
+  border-radius: 2px 2px 0 0;
+  opacity: 0.85;
+}
+.rec-bars-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.72rem;
+  padding-top: 0.2rem;
+}
+
+/* Under the reports' chart. */
+.rec-card {
+  border-top-color: var(--recurring);
+}
+.rec-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.6rem 0.75rem 0.4rem;
+}
+.rec-card-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.rec-card-scope {
+  font-size: 0.78rem;
+}
+.rec-card-total {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 0.75rem;
+}
+.rec-card-total strong {
+  font-size: 1.35rem;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+.rec-share {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0 0.75rem 0.6rem;
+  font-size: 0.8rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+.rec-share-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.rec-share-bar span {
+  display: block;
+  height: 100%;
+  background: var(--recurring);
+  border-radius: 3px;
+}
+.rec-list {
+  margin: 0;
+}
+.rec-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+}
+.rec-list li:first-child .rec-row {
+  border-top: 0;
+}
+.rec-row:hover {
+  background: var(--hover);
+}
+.rec-row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 0.05rem;
+}
+.rec-row-meta {
+  font-size: 0.78rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rec-row-value {
+  flex: none;
+  font-size: 0.8rem;
 }

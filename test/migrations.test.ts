@@ -39,6 +39,31 @@ describe("migrations", async () => {
     ).rejects.toThrow(/check constraint/);
   });
 
+  it("derives recurring from its source, and refuses to store it", async () => {
+    await expect(
+      db.query(
+        `INSERT INTO txn (backend, external_id, date, amount, type, merchant_key, description, recurring_source)
+         VALUES ('t', 'r0', '2026-01-01', -1, 'withdrawal', 'x', 'x', 'rule:monthly')`,
+      ),
+    ).rejects.toThrow(/check constraint/);
+    for (const [i, source] of [null, "manual", "manual:off", "rule:7"].entries()) {
+      await db.query(
+        `INSERT INTO txn (backend, external_id, date, amount, type, merchant_key, description, recurring_source)
+         VALUES ('t', $1, '2026-01-01', -1, 'withdrawal', 'x', 'x', $2)`,
+        [`r${i + 1}`, source],
+      );
+    }
+    const res = await db.query("SELECT recurring_source, recurring FROM txn WHERE external_id LIKE 'r_' ORDER BY external_id");
+    expect(res.rows).toEqual([
+      { recurring_source: null, recurring: false },
+      { recurring_source: "manual", recurring: true },
+      { recurring_source: "manual:off", recurring: false },
+      { recurring_source: "rule:7", recurring: true },
+    ]);
+    await expect(db.query("UPDATE txn SET recurring = true")).rejects.toThrow(/can only be updated to DEFAULT/);
+    await db.query("DELETE FROM txn WHERE external_id LIKE 'r_'");
+  });
+
   describe("decision_event is append-only", () => {
     it("accepts inserts", async () => {
       const id = await appendDecision(db, { actor: "test", action: "recategorize", newCategoryId: "food-and-drink.coffee" });

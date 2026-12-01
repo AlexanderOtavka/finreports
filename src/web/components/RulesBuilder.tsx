@@ -8,6 +8,8 @@ import { describePredicate, giftRuleWhen, ruleTitle } from "../rules-text.js";
 import { amountForms, dateForms, parseQuery, Search, type HiddenField } from "../search.js";
 import { Amount, confidenceLabel } from "./builder-parts.js";
 import { GiftIcon, GiftSheet } from "./GiftSheet.js";
+import { RecurringSection, RecurringSheet, type RecurringSubject } from "./Recurring.js";
+import type { Cadence, RecurringRule, RecurringSeries } from "../recurring.js";
 import { RuleSheet, type SheetSubject } from "./RuleSheet.js";
 import { Hl, SearchIcon } from "./search-parts.js";
 
@@ -26,9 +28,16 @@ interface Props {
   onCreate(definition: RuleDefinition, applyToPast: boolean, uiContext: UiContext): number;
   onUpdate(id: number, definition: RuleDefinition, applyToPast: boolean, uiContext: UiContext): void;
   onDelete(id: number): void;
+  recurring: {
+    suggestions: RecurringSeries[];
+    marked: Array<{ rule: RecurringRule; series: RecurringSeries | null }>;
+    today: string;
+    onSave(series: RecurringSeries, cadence: Cadence): void;
+    onRemove(merchantKey: string): void;
+  };
 }
 
-type Filter = "all" | "merchant" | "category" | "rules";
+type Filter = "all" | "merchant" | "category" | "recurring" | "rules";
 
 /** How many of a group's transactions a filter counts (all of them, for "all"). */
 const missing = (filter: Filter, g: BuilderGroupDto) => (filter === "merchant" ? g.missingMerchant : filter === "category" ? g.missingCategory : g.size);
@@ -91,7 +100,8 @@ function ruleShown(r: RuleItem, categories: CategoryTree): string[] {
  * category, grouped by description, each with the merchant it looks most like), then the rules
  * there are. Making a rule from a group sends the group down into the rules.
  */
-export function RulesBuilder({ categories, txns, rules, builder, error, onRetry, keyOf, onCreate, onUpdate, onDelete }: Props) {
+export function RulesBuilder({ categories, txns, rules, builder, error, onRetry, keyOf, onCreate, onUpdate, onDelete, recurring }: Props) {
+  const [rec, setRec] = useState<RecurringSubject | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   /** How many groups to draw; null for the default (the top few in "All", a page otherwise). */
   const [limit, setLimit] = useState<number | null>(null);
@@ -291,9 +301,11 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
     { id: "all", label: "All" },
     { id: "merchant", label: "No merchant", n: sum("merchant") },
     { id: "category", label: "No category", n: sum("category") },
+    { id: "recurring", label: "Recurring", n: recurring.suggestions.length + recurring.marked.length },
     { id: "rules", label: "Rules", n: items.length },
   ];
-  const showGroups = view !== "rules";
+  const showGroups = view !== "rules" && view !== "recurring";
+  const showRecurring = !filtering && (view === "all" || view === "recurring");
   const showRules = view === "all" || view === "rules";
   const collapsible = view === "all" && !filtering;
   const shownCount = limit ?? (collapsible ? TOP : PAGE);
@@ -457,6 +469,16 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
         </section>
       )}
 
+      {showRecurring && (
+        <RecurringSection
+          suggestions={recurring.suggestions}
+          marked={recurring.marked}
+          today={recurring.today}
+          collapsed={view === "all"}
+          onOpen={setRec}
+        />
+      )}
+
       {showRules && (
         <section className="card rules-section" aria-labelledby="rules-head" data-testid="rules-summary">
           <header className="rules-section-head">
@@ -560,6 +582,22 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
           onClose={close}
           onSaveRule={saveRule}
           onDeleteRule={deleteRule}
+        />
+      )}
+
+      {rec && (
+        <RecurringSheet
+          subject={rec}
+          today={recurring.today}
+          onClose={() => setRec(null)}
+          onSave={(cadence) => {
+            recurring.onSave(rec.series, cadence);
+            setRec(null);
+          }}
+          onRemove={() => {
+            recurring.onRemove(rec.series.key);
+            setRec(null);
+          }}
         />
       )}
 

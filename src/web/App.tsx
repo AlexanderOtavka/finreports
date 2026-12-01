@@ -13,7 +13,9 @@ import { AccountFilter } from "./components/AccountFilter.js";
 import { Chart } from "./components/Chart.js";
 import { RuleSheet } from "./components/RuleSheet.js";
 import { RulesBuilder } from "./components/RulesBuilder.js";
+import { RecurringCard } from "./components/Recurring.js";
 import { TabIcon } from "./components/TabIcon.js";
+import { detectRecurring, monthsIn, recurringSpend, seriesOf, SUGGEST_AT, useRecurringRules } from "./recurring.js";
 import { TxnList } from "./components/TxnList.js";
 import { applyRule, fillGroups, upsertRule, useLedger, type Change, type LedgerState } from "./ledger.js";
 import { formatMoneyShort, formatRange, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_TITLES } from "./format.js";
@@ -366,7 +368,55 @@ export function App() {
   );
 
   const theme = useMemo(() => chartTheme(dark, categoryOrder), [dark, categoryOrder]);
-  const option = useMemo(() => (data ? report.chart(data, theme, selectedKey) : null), [data, report, theme, selectedKey]);
+
+  // --- Recurring (prototype: the rules live in this browser) ------------------------------
+
+  const recurringRules = useRecurringRules();
+  const recurringByKey = useMemo(() => new Map(recurringRules.rules.map((r) => [r.merchantKey, r])), [recurringRules.rules]);
+  const recurringTab = useMemo(() => {
+    const all = txns ?? [];
+    const suggestions = detectRecurring(all, asOf).filter((s) => !recurringByKey.has(s.key) && !s.lapsed && s.confidence >= SUGGEST_AT);
+    const marked = recurringRules.rules
+      .map((rule) => ({
+      rule,
+      series: seriesOf(rule.merchantKey, all.filter((t) => t.merchantKey === rule.merchantKey && t.type === "withdrawal" && t.amount < 0 && !t.pending), asOf, rule.cadence),
+      }))
+      .sort((a, b) => (b.series?.perMonth ?? 0) - (a.series?.perMonth ?? 0));
+    return { suggestions, marked };
+  }, [txns, asOf, recurringByKey, recurringRules.rules]);
+  const recurringItems = useMemo(() => recurringSpend(listTxns, recurringByKey, view.from, view.to), [listTxns, recurringByKey, view.from, view.to]);
+  /** The monthly chart, with what the marked recurring charges cost each month as a line. */
+  const recurringByMonth = useMemo(() => {
+    if (report.id !== "monthly-trend" || recurringByKey.size === 0) return null;
+    const out = new Map<string, number>();
+    for (const t of listTxns) if (recurringByKey.has(t.merchantKey) && t.spend > 0) out.set(t.date.slice(0, 7), (out.get(t.date.slice(0, 7)) ?? 0) + t.spend);
+    return out;
+  }, [report.id, listTxns, recurringByKey]);
+
+  const option = useMemo(() => {
+    const base = data ? report.chart(data, theme, selectedKey) : null;
+    if (!base || !recurringByMonth || recurringByMonth.size === 0) return base;
+    const months = ((base.xAxis as { data: Array<{ key: string }> }).data ?? []).map((d) => d.key);
+    const line = theme.dark ? "#f2c14e" : "#c98a00";
+    return {
+      ...base,
+      series: [
+        ...(base.series as object[]),
+        {
+          id: "__recurring__",
+          type: "line",
+          name: "Recurring",
+          data: months.map((m) => Math.round((recurringByMonth.get(m) ?? 0) * 100) / 100),
+          symbol: "circle",
+          symbolSize: 5,
+          z: 5,
+          lineStyle: { color: line, width: 2 },
+          itemStyle: { color: line, borderColor: theme.surface, borderWidth: 1 },
+          emphasis: { disabled: true },
+        },
+      ],
+    } as typeof base;
+  }, [data, report, theme, selectedKey, recurringByMonth]);
 
   // --- Recategorizing --------------------------------------------------------------------
 
@@ -693,6 +743,15 @@ export function App() {
               onCreate={createRule}
               onUpdate={updateRule}
               onDelete={deleteRule}
+              recurring={{
+                ...recurringTab,
+                today: asOf,
+                onSave: (series, cadence) => {
+                  recurringRules.save({ merchantKey: series.key, label: series.label, cadence });
+                  setToast({ id: Date.now(), text: `${series.label} → recurring · ${series.txns.length} charges marked` });
+                },
+                onRemove: (key) => recurringRules.remove(key),
+              }}
             />
           ) : (
             <p className="empty">Loading…</p>
@@ -817,8 +876,20 @@ export function App() {
         )}
       </section>
 
+      <RecurringCard
+        items={recurringItems}
+        spent={total}
+        months={monthsIn(view.from, view.to)}
+        scope={`${data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} · ${formatRange(view.from, view.to)}`}
+        onPick={(i) => {
+          setSearch(`"${i.label}"`);
+          document.querySelector(".txns-area")?.scrollIntoView({ behavior: "smooth" });
+        }}
+      />
+
       {categories && (
         <TxnList
+          recurring={recurringByKey}
           // A new selection starts the list again from its first page.
           key={JSON.stringify([report.id, view.from, view.to, view.accounts, view.path])}
           items={listTxns}
