@@ -327,7 +327,6 @@ interface CardProps {
   items: RecurringSpend[];
   /** Everything the selection spent, for the share that is recurring. */
   spent: number;
-  months: number;
   scope: string;
   onPick(item: RecurringSpend): void;
 }
@@ -335,14 +334,13 @@ interface CardProps {
 const COLLAPSED = 5;
 
 /** Under the chart: what the marked recurring charges in the selection cost on average. */
-export function RecurringCard({ items, spent, months, scope, onPick }: CardProps) {
+export function RecurringCard({ items, spent, scope, onPick }: CardProps) {
   const [all, setAll] = useState(false);
   if (items.length === 0) return null;
   const perMonth = items.reduce((s, i) => s + i.perMonth, 0);
   const total = items.reduce((s, i) => s + i.total, 0);
   const share = spent > 0 ? Math.round((total / spent) * 100) : 0;
   const shown = all ? items : items.slice(0, COLLAPSED);
-  const span = months === 1 ? "1 month" : `${months} months`;
   return (
     <section className="card rec-card" aria-labelledby="rec-card-head" data-testid="recurring-card">
       <header className="rec-card-head">
@@ -362,7 +360,7 @@ export function RecurringCard({ items, spent, months, scope, onPick }: CardProps
           <span style={{ width: `${Math.min(100, share)}%` }} />
         </div>
         <span className="muted">
-          {formatMoneyShort(total)} of {formatMoneyShort(spent)} over {span} · <strong>{share}%</strong>
+          {formatMoneyShort(total)} of {formatMoneyShort(spent)} spent · <strong>{share}%</strong>
         </span>
       </div>
       <ul className="ranked rec-list">
@@ -372,7 +370,8 @@ export function RecurringCard({ items, spent, months, scope, onPick }: CardProps
               <span className="rec-row-main">
                 <span className="ranked-label">{i.label}</span>
                 <span className="muted rec-row-meta">
-                  {CADENCES[i.rule.cadence].label} · {plural(i.count, "charge")} · avg {formatMoney(i.perCharge)}
+                  {CADENCES[i.rule.cadence].label} ·{" "}
+                  {i.count > 0 ? `${plural(i.count, "charge")} · avg ${formatMoney(i.perCharge)}` : `none in range · usually ${formatMoney(i.perCharge)}`}
                 </span>
               </span>
               <span className="rec-row-value">

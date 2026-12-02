@@ -13,12 +13,13 @@ import type { TxnDto } from "../shared/api.js";
 
 export type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
 
-export const CADENCES: Record<Cadence, { label: string; days: number; slack: number; perMonth: number }> = {
+/** `months`: a cadence of whole months comes back on the same day of the month, not every `days`. */
+export const CADENCES: Record<Cadence, { label: string; days: number; months?: number; slack: number; perMonth: number }> = {
   weekly: { label: "Weekly", days: 7, slack: 2, perMonth: 52 / 12 },
   biweekly: { label: "Every 2 weeks", days: 14, slack: 3, perMonth: 26 / 12 },
-  monthly: { label: "Monthly", days: 30.44, slack: 5, perMonth: 1 },
-  quarterly: { label: "Quarterly", days: 91.3, slack: 10, perMonth: 1 / 3 },
-  yearly: { label: "Yearly", days: 365.25, slack: 15, perMonth: 1 / 12 },
+  monthly: { label: "Monthly", days: 30.44, months: 1, slack: 5, perMonth: 1 },
+  quarterly: { label: "Quarterly", days: 91.3, months: 3, slack: 10, perMonth: 1 / 3 },
+  yearly: { label: "Yearly", days: 365.25, months: 12, slack: 15, perMonth: 1 / 12 },
 };
 
 export interface RecurringSeries {
@@ -47,6 +48,17 @@ export interface RecurringSeries {
 const DAY = 86_400_000;
 const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
 const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + Math.round(n) * DAY).toISOString().slice(0, 10);
+/** `n` months after `iso`, on the same day, or the month's last day if it is shorter (Jan 31 → Feb 28). */
+const addMonths = (iso: string, n: number) => {
+  const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
+  const last = new Date(Date.UTC(y, m - 1 + n + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
+};
+/** The `n`th charge due after one on `last`, at `cadence`. */
+const dueAfter = (last: string, cadence: Cadence, n = 1) => {
+  const c = CADENCES[cadence];
+  return c.months ? addMonths(last, c.months * n) : addDays(last, c.days * n);
+};
 const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   const m = s.length >> 1;
@@ -119,7 +131,7 @@ export function seriesOf(key: string, all: TxnDto[], today: string, force?: Cade
     perMonth: Math.round(typical * CADENCES[cadence].perMonth * 100) / 100,
     first: charges[0]!.date,
     last,
-    next: addDays(last, period),
+    next: dueAfter(last, cadence),
     lapsed,
     confidence: Math.round(dateScore * amountScore * countScore * 100) / 100,
   };
@@ -174,6 +186,31 @@ export function useRecurringRules() {
 export const marks = (rules: ReadonlyMap<string, RecurringRule>, t: TxnDto) =>
   t.type === "withdrawal" && t.amount < 0 && !t.gift && rules.has(t.merchantKey);
 
+/**
+ * What the marked charges still due this month (the one `today` is in) should come to: for each
+ * rule, its next charges at its cadence from the last one in `history` (the report's selection,
+ * not limited to its range: a rule's charges outside the drill path or accounts don't count),
+ * each at its usual amount. A charge due earlier this month that has not come yet is late, not
+ * skipped: it counts. A rule that has lapsed expects nothing. Pending charges have landed.
+ */
+export function stillDueThisMonth(history: readonly TxnDto[], rules: ReadonlyMap<string, RecurringRule>, today: string): number {
+  const monthStart = `${today.slice(0, 8)}01`;
+  const [y, m] = today.split("-").map(Number) as [number, number];
+  const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
+  const byKey = new Map<string, TxnDto[]>();
+  for (const t of history) {
+    if (!marks(rules, t) || t.date > today) continue;
+    (byKey.get(t.merchantKey) ?? byKey.set(t.merchantKey, []).get(t.merchantKey)!).push(t);
+  }
+  let total = 0;
+  for (const [key, charges] of byKey) {
+    const s = seriesOf(key, charges, today, rules.get(key)!.cadence);
+    if (!s || s.lapsed) continue;
+    for (let n = 1, due = s.next; due <= monthEnd; due = dueAfter(s.last, s.cadence, ++n)) if (due >= monthStart) total += s.typical;
+  }
+  return Math.round(total * 100) / 100;
+}
+
 // --- What the reports show -----------------------------------------------------------------
 
 export interface RecurringSpend {
@@ -183,20 +220,32 @@ export interface RecurringSpend {
   total: number;
   /** Per charge, over the range. */
   perCharge: number;
-  /** Per month of the range. */
+  /**
+   * What it costs a month: the charge, at its cadence, times the share of the range's charges
+   * that came (a subscription cancelled half way through costs half). Not the total over the
+   * range's months: a range clips months, so it can hold 12 monthly charges in 11 months.
+   */
   perMonth: number;
 }
-
-/** Whole months in `from`…`to`, by days (90 days are 3 months), so a monthly bill averages to itself. */
-export const monthsIn = (from: string, to: string) => Math.max(1, Math.round((days(from, to) + 1) / CADENCES.monthly.days));
 
 /**
  * What each marked merchant cost over the range, from `txns` (the report's selection: the
  * range, accounts and drill path), the most a month first.
+ *
+ * A range shorter than a charge's cycle can fall between two of its charges (the last 30 days
+ * of a 31-day month miss the rent paid on the 1st). Such a charge, still going, keeps its place
+ * at its usual cost a month, with no charges in the range: `history` (the selection without its
+ * start date) says which.
  */
-export function recurringSpend(txns: readonly TxnDto[], rules: ReadonlyMap<string, RecurringRule>, from: string, to: string): RecurringSpend[] {
-  const months = monthsIn(from, to);
-  const by = new Map<string, { count: number; total: number; dates: Set<string> }>();
+export function recurringSpend(
+  txns: readonly TxnDto[],
+  history: readonly TxnDto[],
+  rules: ReadonlyMap<string, RecurringRule>,
+  from: string,
+  to: string,
+): RecurringSpend[] {
+  const span = days(from, to) + 1;
+  const by = new Map<string, { count: number; total: number; dates: Set<string>; usual?: number }>();
   for (const t of txns) {
     if (!marks(rules, t)) continue;
     const g = by.get(t.merchantKey) ?? by.set(t.merchantKey, { count: 0, total: 0, dates: new Set() }).get(t.merchantKey)!;
@@ -204,16 +253,29 @@ export function recurringSpend(txns: readonly TxnDto[], rules: ReadonlyMap<strin
     if (!g.dates.has(t.date)) g.count += 1;
     g.dates.add(t.date);
   }
+  const before = new Map<string, TxnDto[]>();
+  for (const t of history) {
+    if (!marks(rules, t) || by.has(t.merchantKey) || t.date >= from) continue;
+    (before.get(t.merchantKey) ?? before.set(t.merchantKey, []).get(t.merchantKey)!).push(t);
+  }
+  for (const [key, charges] of before) {
+    const s = seriesOf(key, charges, to, rules.get(key)!.cadence);
+    if (s && !s.lapsed && s.next > to) by.set(key, { count: 0, total: 0, dates: new Set(), usual: s.typical });
+  }
   return [...by]
     .map(([key, g]) => {
       const rule = rules.get(key)!;
+      const perCharge = g.usual ?? g.total / g.count;
+      const cadence = CADENCES[rule.cadence];
+      // Whole cycles the range surely holds a charge for; a clipped one may or may not have one.
+      const expected = Math.max(1, Math.floor(span / cadence.days));
       return {
         rule,
         label: rule.label,
         count: g.count,
         total: Math.round(g.total * 100) / 100,
-        perCharge: Math.round((g.total / g.count) * 100) / 100,
-        perMonth: Math.round((g.total / months) * 100) / 100,
+        perCharge: Math.round(perCharge * 100) / 100,
+        perMonth: Math.round(perCharge * cadence.perMonth * (g.usual !== undefined ? 1 : Math.min(1, g.count / expected)) * 100) / 100,
       };
     })
     .sort((a, b) => b.perMonth - a.perMonth || a.label.localeCompare(b.label));
