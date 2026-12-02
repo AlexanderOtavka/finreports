@@ -53,10 +53,12 @@ export default defineConfig({
     },
   },
   server: {
+    // Each ends in a slash: a proxy context is a prefix, and `/reports/api` would also take the
+    // app's own module `/reports/api.ts` to the server.
     proxy: {
-      "/reports/api": "http://localhost:8080",
-      "/reports/auth": "http://localhost:8080",
-      "/reports/-": "http://localhost:8080",
+      "/reports/api/": "http://localhost:8080",
+      "/reports/auth/": "http://localhost:8080",
+      "/reports/-/": "http://localhost:8080",
     },
   },
 });
