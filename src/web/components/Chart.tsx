@@ -1,11 +1,11 @@
-import { BarChart, PieChart } from "echarts/charts";
+import { BarChart, LineChart, PieChart } from "echarts/charts";
 import { GridComponent, TitleComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
 import { useEffect, useRef } from "react";
 import type { EChartsOption } from "echarts";
 
-echarts.use([PieChart, BarChart, TitleComponent, TooltipComponent, GridComponent, CanvasRenderer]);
+echarts.use([PieChart, BarChart, LineChart, TitleComponent, TooltipComponent, GridComponent, CanvasRenderer]);
 
 interface Props {
   option: EChartsOption;
