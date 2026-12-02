@@ -549,6 +549,17 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     const month = await range();
     assert(urlParams().from === month.from && urlParams().to === month.to && !urlParams().range, "a month is a custom range in the URL");
     assert(month.from.endsWith("-01") && month.from.slice(0, 7) === month.to.slice(0, 7), `opened one month (${month.from} – ${month.to})`);
+    // The last column is the month in progress, which early in a month has no restaurants yet:
+    // the drill below goes on in the month before it, a whole one, at the same category.
+    {
+      const [y, m] = month.from.split("-").map(Number);
+      const from = new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
+      const to = new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10);
+      const url = new URL(page.url());
+      url.searchParams.set("from", from);
+      url.searchParams.set("to", to);
+      await page.goto(url.toString());
+    }
     await page.getByTestId("ranked-row").first().waitFor();
     await page.getByTestId("txn").first().waitFor();
     await shot("monthly-to-month");
@@ -798,12 +809,23 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.getByTestId("sheet").waitFor({ state: "detached" });
     await groceryRow.filter({ hasText: "Restaurants" }).waitFor();
     const markersIn = async (want) => {
-      for (const kind of want) await page.locator(`[data-testid=txn] [data-marker="${kind}"]`).first().waitFor();
+      for (const kind of want) {
+        await page
+          .locator(`[data-testid=txn] [data-marker="${kind}"]`)
+          .first()
+          .waitFor()
+          .catch((e) => {
+            throw new Error(`no "${kind}" marker in the list: ${e.message}`);
+          });
+      }
     };
-    // Restaurants alone brings all four kinds near the top.
+    // The last days' charges are pending, at the top of the list. Whether one of them is at a
+    // restaurant depends on the day, so the restaurants below may not show one.
+    await markersIn(["pending"]);
+    // Restaurants alone brings the other three kinds near the top.
     await page.getByTestId("txn-search-open").click();
     await page.getByTestId("txn-search").fill("restaurants");
-    await markersIn(["you", "rule", "pending", "gift"]);
+    await markersIn(["you", "rule", "gift"]);
     await page.getByTestId("toast").waitFor({ state: "detached" });
     await page.getByTestId("txn-list").evaluate((el) => el.closest("section").scrollIntoView({ block: "start" }));
     await shot("markers");
