@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { TxnDto } from "../src/shared/api.js";
-import { recurringSpend, seriesOf, stillDueThisMonth, type Cadence, type RecurringRule } from "../src/web/recurring.js";
+import { generateSample } from "../src/server/sample/generate.js";
+import { merchantDisplay, merchantKey } from "../src/shared/merchant.js";
+import { detectRecurring, recurringSpend, seriesOf, stillDueThisMonth, SUGGEST_AT, type Cadence, type RecurringRule } from "../src/web/recurring.js";
 
 let nextId = 1;
 const charge = (merchantKey: string, date: string, amount: number, pending = false): TxnDto => ({
@@ -87,4 +89,65 @@ describe("recurring", () => {
     const old = monthly("old", 1, 10, "2026-01", "2026-05");
     expect(recurringSpend([], old, rules(["old", "monthly"]), "2026-10-02", "2026-10-31")).toEqual([]);
   });
+
+  describe("detects a large bill whose amount moves 5-10%", () => {
+    /** What the Rules tab would suggest. */
+    const suggested = (txns: TxnDto[], today: string) => detectRecurring(txns, today).filter((s) => !s.lapsed && s.confidence >= SUGGEST_AT);
+
+    it("monthly, at the edges of 10% and with one charge a week late", () => {
+      // 860 ± 10%, low and high in turn: no two charges within 20% of each other's extremes.
+      const amounts = [774, 946, 790, 930, 812, 901, 946, 774, 880, 820];
+      const dates = ["2026-02-26", "2026-03-26", "2026-04-27", "2026-05-26", "2026-06-26", "2026-07-27", "2026-08-26", "2026-09-28", "2026-10-26", "2026-11-26"];
+      // The September one came a week late (Oct 5): one long gap and one short.
+      dates[7] = "2026-10-05";
+      const txns = dates.map((d, i) => charge("cleaners", d, amounts[i]!));
+      const [s] = suggested(txns, "2026-12-03");
+      expect(s).toMatchObject({ key: "cleaners", cadence: "monthly", varies: true });
+      // Only a few months of history: still suggested.
+      expect(suggested(txns.slice(-4), "2026-12-03")).toEqual([expect.objectContaining({ key: "cleaners", cadence: "monthly" })]);
+    });
+
+    it("every other month, on the next business day", () => {
+      const charges = [
+        ["2026-01-15", 1223.41],
+        ["2026-03-16", 1089.36],
+        ["2026-05-15", 1246.03],
+        ["2026-07-15", 1104.93],
+        ["2026-09-15", 1187.54],
+        ["2026-11-16", 1155.32],
+      ] as const;
+      const txns = charges.map(([d, a]) => charge("lessons", d, a));
+      const [s] = suggested(txns, "2026-12-03");
+      expect(s).toMatchObject({ key: "lessons", cadence: "bimonthly", next: "2027-01-16" });
+      expect(s!.perMonth).toBeCloseTo(s!.typical / 2, 2);
+      // Three are enough, as for any cadence of a month or more.
+      expect(suggested(txns.slice(0, 3), "2026-06-01")).toEqual([expect.objectContaining({ key: "lessons", cadence: "bimonthly" })]);
+      // A rule at that cadence expects the next one in January, not December.
+      const r = rules(["lessons", "bimonthly"]);
+      expect(stillDueThisMonth(txns, r, "2026-12-03")).toBe(0);
+      expect(stillDueThisMonth(txns, r, "2027-01-03")).toBe(s!.typical);
+    });
+
+    it("in the sample data, without suggesting the household's habits", () => {
+      const end = "2026-12-03";
+      const txns: TxnDto[] = generateSample(235, end).map((t, i) => ({
+        ...charge("", t.date, 0),
+        id: i + 1,
+        amount: t.type === "deposit" ? Math.abs(t.amount) : -Math.abs(t.amount),
+        merchant: merchantDisplay(t.merchant, t.description),
+        merchantKey: merchantKey(t.merchant, t.description),
+        description: t.description,
+        type: t.type,
+        pending: t.pending,
+      }));
+      const found = new Map(suggested(txns, end).map((s) => [s.label, s.cadence]));
+      expect(found.get("Brightwell Cleaning")).toBe("monthly");
+      expect(found.get("Brooklyn Music School")).toBe("bimonthly");
+      // Groceries, restaurants, coffee and the barber come often, but not like a bill.
+      for (const habit of ["Trader Joe's", "Whole Foods Market", "Park Slope Deli Grocery", "Uber", "Fresh Cuts Barbershop", "Slope Cellars", "Amazon"]) {
+        expect(found.has(habit), habit).toBe(false);
+      }
+    });
+  });
 });
+
