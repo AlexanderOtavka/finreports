@@ -789,6 +789,35 @@ const generators: Generator[] = [
           { merchant: null, description: "CITI AUTOPAY PAYMENT 7725", amount: cents(between(rng, 1400, 2600)), account: "chk", plaid: C.ccPayment, type: "transfer", counterparty: accountName("sam") },
         ]
       : [],
+
+  // --- Large bills that move a little -----------------------------------------------------------
+  // Last in the list: a generator's randomness is seeded by its place, so these change no other day.
+  (day, rng) =>
+    isFirstBusinessDayFrom(day, 26)
+      ? [
+          // The cleaners come every other week and invoice for the month's hours: within ~10%.
+          {
+            merchant: null,
+            description: "BRIGHTWELL CLEANING " + digits(rng, 6),
+            amount: cents(860 * between(rng, 0.9, 1.1)),
+            account: "chk",
+            plaid: C.otherServices,
+          },
+        ]
+      : [],
+  (day, rng) =>
+    day.month % 2 === 1 && isFirstBusinessDayFrom(day, 15)
+      ? [
+          // Lessons, billed every other month for the lessons in it: within ~8%.
+          {
+            merchant: "Brooklyn Music School",
+            description: "BROOKLYN MUSIC SCHOOL TUITION",
+            amount: cents(1180 * between(rng, 0.92, 1.08)),
+            account: "chk",
+            plaid: C.otherServices,
+          },
+        ]
+      : [],
 ];
 
 // ---------------------------------------------------------------------------------------

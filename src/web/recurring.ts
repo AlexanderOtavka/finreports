@@ -11,13 +11,14 @@
 import { useCallback, useEffect, useState } from "react";
 import type { TxnDto } from "../shared/api.js";
 
-export type Cadence = "weekly" | "biweekly" | "monthly" | "quarterly" | "yearly";
+export type Cadence = "weekly" | "biweekly" | "monthly" | "bimonthly" | "quarterly" | "yearly";
 
 /** `months`: a cadence of whole months comes back on the same day of the month, not every `days`. */
 export const CADENCES: Record<Cadence, { label: string; days: number; months?: number; slack: number; perMonth: number }> = {
   weekly: { label: "Weekly", days: 7, slack: 2, perMonth: 52 / 12 },
   biweekly: { label: "Every 2 weeks", days: 14, slack: 3, perMonth: 26 / 12 },
   monthly: { label: "Monthly", days: 30.44, months: 1, slack: 5, perMonth: 1 },
+  bimonthly: { label: "Every 2 months", days: 60.88, months: 2, slack: 8, perMonth: 1 / 2 },
   quarterly: { label: "Quarterly", days: 91.3, months: 3, slack: 10, perMonth: 1 / 3 },
   yearly: { label: "Yearly", days: 365.25, months: 12, slack: 15, perMonth: 1 / 12 },
 };
@@ -96,10 +97,25 @@ export function seriesOf(key: string, all: TxnDto[], today: string, force?: Cade
   if (!cadence) return null;
   const { days: period, slack } = CADENCES[cadence];
   // Steady dates: most gaps are about one cycle (a skipped month is two cycles, and still steady).
-  const steady = gaps.filter((g) => {
+  const onCycle = (g: number) => {
     const cycles = Math.max(1, Math.round(g / period));
     return cycles <= 2 && Math.abs(g - cycles * period) <= slack * cycles;
-  }).length;
+  };
+  // A charge that came late (or early) makes one gap long and the next short, but the two
+  // still add up to two cycles: the bill is on schedule, the one charge was not. Not by much (a
+  // week or so for a monthly bill), and one such charge in six at most: a habit's visits come
+  // long-short-long too.
+  let steady = 0;
+  let late = Math.max(1, Math.floor(charges.length / 6));
+  for (let i = 0; i < gaps.length; i += 1) {
+    const [g, h] = [gaps[i]!, gaps[i + 1]];
+    if (onCycle(g)) steady += 1;
+    else if (late > 0 && h !== undefined && !onCycle(h) && Math.abs(g - period) <= slack * 2 && Math.abs(h - period) <= slack * 2 && Math.abs(g + h - 2 * period) <= slack * 2) {
+      steady += 2;
+      late -= 1;
+      i += 1;
+    }
+  }
   const dateScore = gaps.length ? steady / gaps.length : 0;
   // A weekly "subscription" to the corner deli is a habit, not a bill: weekly needs more proof.
   const minCount = cadence === "weekly" ? 8 : cadence === "biweekly" ? 5 : 3;
@@ -107,12 +123,16 @@ export function seriesOf(key: string, all: TxnDto[], today: string, force?: Cade
 
   const amounts = charges.map((t) => -t.amount);
   const typical = median(amounts);
-  const spread = amounts.reduce((m, a) => Math.max(m, Math.abs(a - typical) / typical), 0);
-  const varies = spread > 0.1;
+  const deviations = amounts.map((a) => Math.abs(a - typical) / typical).sort((a, b) => a - b);
+  const varies = deviations.at(-1)! > 0.02;
   // A bill that moves around is still a bill, but a habit's amounts are all over the place.
   // Once a month or less, a moving amount is a bill (power, water); weekly, it is a habit.
   const billLike = period >= 28;
-  const amountScore = spread <= 0.02 ? 1 : spread <= 0.1 ? 0.95 : spread <= 0.35 ? 0.8 : spread <= 0.6 ? (billLike ? 0.75 : 0.55) : 0.25;
+  // How far the amounts stray. A bill's one odd charge in six or more (a late fee, a short
+  // month) says little about it; a weekly habit gets no such allowance.
+  const spread = deviations.at(billLike && deviations.length >= 6 ? -2 : -1)!;
+  // Within 15% either way is a steady bill whose amount moves a little (hours, usage, lessons).
+  const amountScore = spread <= 0.02 ? 1 : spread <= 0.15 ? 0.95 : spread <= 0.35 ? 0.8 : spread <= 0.6 ? (billLike ? 0.75 : 0.55) : 0.25;
   if (!force && amountScore < 0.5) return null;
   const countScore = Math.min(1, 0.6 + charges.length * 0.06);
   const last = charges.at(-1)!.date;
