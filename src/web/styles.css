@@ -2271,3 +2271,291 @@ a {
   flex: none;
   font-size: 0.8rem;
 }
+
+/* --- Recurring by hand: check-ins, the picker, the schedule ----------------------------------- */
+
+:root {
+  --check-overdue-bg: #fdf1dc;
+  --check-overdue: #9c5a00;
+  --check-renamed-bg: #efe7f6;
+  --check-renamed: #6b3fa0;
+  --recurring-soft: #fbf5e6;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --check-overdue-bg: #4a3a1c;
+    --check-overdue: #f0a43a;
+    --check-renamed-bg: #3b3049;
+    --check-renamed: #c9a6ee;
+    --recurring-soft: #3a3526;
+  }
+}
+.rec-add {
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rec-strip-miss {
+  fill: none;
+  stroke: var(--recurring);
+  stroke-width: 1.2;
+  stroke-dasharray: 2 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.check-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.check-list li {
+  padding: 0.65rem 0.75rem 0.7rem;
+  border-top: 1px solid var(--border-soft);
+}
+.check-list li:first-child {
+  border-top: 0;
+}
+.check-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+}
+.check-title {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.check-kind {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 0.15em 0.45em;
+  border-radius: 0.25em;
+  margin-right: 0.4rem;
+  vertical-align: 0.1em;
+  background: var(--accent-soft);
+  color: var(--prov-you);
+}
+.check-kind-overdue,
+.check-kind-restarted {
+  background: var(--check-overdue-bg);
+  color: var(--check-overdue);
+}
+.check-kind-renamed {
+  background: var(--check-renamed-bg);
+  color: var(--check-renamed);
+}
+.check-q {
+  margin: 0.15rem 0 0.4rem;
+  font-size: 0.88rem;
+  color: var(--text-2);
+}
+.check-q strong {
+  color: var(--text);
+}
+.check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin-top: 0.4rem;
+}
+.check-actions .chip {
+  font-size: 0.85rem;
+  padding: 0.3rem 0.7rem;
+}
+.check-actions .chip.check-go {
+  background: var(--accent);
+  border-color: var(--accent-dark);
+  color: var(--accent-ink);
+}
+.rec-ended .builder-group-label,
+.rec-ended .builder-group-total {
+  color: var(--text-3);
+}
+.rec-ended .builder-group-total {
+  text-decoration: line-through;
+}
+.rec-card-check {
+  background: var(--recurring-soft);
+  border-bottom: 1px solid var(--border-soft);
+}
+.rec-card-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem 0.3rem;
+  border-top: 1px solid var(--border-soft);
+  font-size: 0.85rem;
+}
+.rec-card-foot .link-button {
+  font-weight: 600;
+}
+
+/* The picker. */
+.rec-picks {
+  list-style: none;
+  margin: 0.5rem 0 0;
+  padding: 0;
+}
+.rec-pick {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  padding: 0.5rem 0;
+  text-align: left;
+  cursor: pointer;
+}
+.rec-picks li:first-child .rec-pick {
+  border-top: 0;
+}
+.rec-pick:hover {
+  background: var(--hover);
+}
+.rec-pick-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.rec-pick-main .muted {
+  font-size: 0.78rem;
+}
+.rec-pick .outflow {
+  flex: none;
+}
+
+/* The sheet: month by month, and the segmented choices. */
+.rec-months {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  gap: 3px;
+}
+.rec-months li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: 0.62rem;
+  color: var(--text-3);
+}
+.rec-dot {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-sizing: border-box;
+  vertical-align: middle;
+}
+.rec-legend .rec-dot {
+  width: 9px;
+  height: 9px;
+  margin-right: 0.2em;
+  vertical-align: 0;
+}
+.rec-dot-hit {
+  background: var(--recurring);
+}
+.rec-dot-miss {
+  border: 1.5px dashed var(--recurring);
+}
+.rec-dot-off {
+  background: var(--border);
+}
+.rec-dot-ended {
+  position: relative;
+}
+.rec-dot-ended::after {
+  content: "";
+  position: absolute;
+  inset: 7px 1px;
+  border-radius: 2px;
+  background: var(--text-3);
+}
+.rec-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.8rem;
+  margin: 0.45rem 0 0;
+  font-size: 0.74rem;
+}
+.rec-seg {
+  display: flex;
+}
+.rec-seg .chip {
+  flex: 1;
+  text-align: center;
+}
+.rec-field {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.35rem 0.4rem 0.35rem 0.7rem;
+  font-size: 0.92rem;
+}
+.rec-field select {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  border: 0;
+}
+
+/* In a transaction's sheet. */
+.sheet-recurring {
+  margin-top: 0.9rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border-soft);
+}
+.sheet-recurring .toggle-row .sheet-section {
+  margin: 0;
+}
+.sheet-recurring .rec-cadences {
+  margin-top: 0.6rem;
+}
+.rec-toggle-icon {
+  color: var(--recurring);
+  margin-right: 0.3em;
+}
+.rec-toggle-icon .repeat-icon {
+  width: auto;
+  height: 0.7em;
+}
+.rec-callout {
+  margin: 0.6rem 0 0;
+  font-size: 0.88rem;
+  background: var(--recurring-soft);
+  border-left: 4px solid var(--recurring);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.7rem;
+  color: var(--text-2);
+}
+.rec-callout strong {
+  color: var(--text);
+}
+.toast-undo {
+  margin-left: 1rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-weight: 700;
+  padding: 0;
+  cursor: pointer;
+}
+.rec-legend .rec-dot-ended::after {
+  inset: 3.5px 0;
+}

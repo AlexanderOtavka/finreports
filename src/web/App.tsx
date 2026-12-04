@@ -13,12 +13,32 @@ import { AccountFilter } from "./components/AccountFilter.js";
 import { Chart } from "./components/Chart.js";
 import { RuleSheet } from "./components/RuleSheet.js";
 import { RulesBuilder } from "./components/RulesBuilder.js";
-import { RecurringCard } from "./components/Recurring.js";
+import { RecurringCard, RecurringFlow, type CheckAnswer, type RecurringStart } from "./components/Recurring.js";
 import { TabIcon } from "./components/TabIcon.js";
-import { detectRecurring, recurringSpend, seriesOf, stillDueThisMonth, SUGGEST_AT, useRecurringRules } from "./recurring.js";
+import {
+  chargesOf,
+  checkIns,
+  detectRecurring,
+  marks,
+  recurringSpend,
+  ruleIndex,
+  seriesForRule,
+  seriesOf,
+  snoozeUntil,
+  stillDueThisMonth,
+  SUGGEST_AT,
+  useCheckAnswers,
+  useRecurringRules,
+  CADENCES,
+  isCharge,
+  type CheckIn,
+  type RecurringRule,
+  type RecurringSeries,
+  type RecurringSettings,
+} from "./recurring.js";
 import { TxnList } from "./components/TxnList.js";
 import { applyRule, fillGroups, upsertRule, useLedger, type Change, type LedgerState } from "./ledger.js";
-import { formatMoneyShort, formatRange, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_TITLES } from "./format.js";
+import { formatDate, formatMoneyShort, formatRange, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_TITLES } from "./format.js";
 import { clearSnapshot, loadSnapshot, saveSnapshot, type Snapshot } from "./store.js";
 import { useUpdateReady } from "./sw-client.js";
 import { ruleTitle } from "./rules-text.js";
@@ -126,6 +146,8 @@ interface Toast {
   id: number;
   text: string;
   error?: boolean;
+  /** Puts back what the toast reports. */
+  undo?: () => void;
 }
 
 export function App() {
@@ -372,18 +394,85 @@ export function App() {
   // --- Recurring (prototype: the rules live in this browser) ------------------------------
 
   const recurringRules = useRecurringRules();
-  const recurringByKey = useMemo(() => new Map(recurringRules.rules.map((r) => [r.merchantKey, r])), [recurringRules.rules]);
+  const checkAnswers = useCheckAnswers();
+  const recurringByKey = useMemo(() => ruleIndex(recurringRules.rules), [recurringRules.rules]);
   const recurringTab = useMemo(() => {
     const all = txns ?? [];
     const suggestions = detectRecurring(all, asOf).filter((s) => !recurringByKey.has(s.key) && !s.lapsed && s.confidence >= SUGGEST_AT);
     const marked = recurringRules.rules
-      .map((rule) => ({
-      rule,
-      series: seriesOf(rule.merchantKey, all.filter((t) => t.merchantKey === rule.merchantKey && t.type === "withdrawal" && t.amount < 0 && !t.pending), asOf, rule.cadence),
-      }))
+      .map((rule) => {
+        const charges = chargesOf(rule, all);
+        const every = seriesOf(rule.merchantKey, charges, asOf, rule.cadence);
+        return { rule, series: seriesForRule(rule, charges, asOf), all: every && { ...every, label: rule.label } };
+      })
       .sort((a, b) => (b.series?.perMonth ?? 0) - (a.series?.perMonth ?? 0));
-    return { suggestions, marked };
-  }, [txns, asOf, recurringByKey, recurringRules.rules]);
+    const checks = checkIns(all, recurringRules.rules, asOf, checkAnswers.answers, new Set(suggestions.map((s) => s.key)));
+    return { suggestions, marked, checks };
+  }, [txns, asOf, recurringByKey, recurringRules.rules, checkAnswers.answers]);
+  /** Where the report's recurring sheets are: the merchant picker, or a merchant. */
+  const [recurringOpen, setRecurringOpen] = useState<RecurringStart | null>(null);
+  const saveRecurring = useCallback(
+    (series: RecurringSeries, settings: RecurringSettings, manual: boolean) => {
+      recurringRules.save({ merchantKey: series.key, label: series.label, ...settings, manual });
+      setToast({ id: Date.now(), text: `${series.label} → recurring${settings.endedOn ? " (ended)" : ""}` });
+    },
+    [recurringRules],
+  );
+  const removeRecurring = useCallback(
+    (rule: RecurringRule) => {
+      recurringRules.remove(rule.id);
+      setToast({ id: Date.now(), text: `${rule.label}: not recurring`, undo: () => recurringRules.save(rule) });
+    },
+    [recurringRules],
+  );
+  /** A check-in's answer: a tap, and a toast to take it back. */
+  const answerCheck = useCallback(
+    (check: CheckIn, answer: Exclude<CheckAnswer, "other">) => {
+      const { answer: note, unanswer } = checkAnswers;
+      const toast = (text: string, undo: () => void) => setToast({ id: Date.now(), text, undo });
+      switch (check.kind) {
+        case "overdue":
+          if (answer === "yes") {
+            recurringRules.update(check.rule.id, { endedOn: check.series.last });
+            toast(`${check.rule.label} ended ${formatDate(check.series.last)}; the charges before stay recurring`, () => recurringRules.update(check.rule.id, { endedOn: null }));
+          } else {
+            note(check.id, snoozeUntil(check.rule.cadence, asOf));
+            toast(`${check.rule.label}: asks again ${formatDate(snoozeUntil(check.rule.cadence, asOf))} if no charge comes`, () => unanswer(check.id));
+          }
+          return;
+        case "renamed":
+          if (answer === "yes") {
+            const aliases = check.rule.aliases ?? [];
+            recurringRules.update(check.rule.id, { aliases: [...aliases, check.to.key] });
+            toast(`${check.to.label} is ${check.rule.label} now · ${check.to.txns.length} more marked`, () => recurringRules.update(check.rule.id, { aliases }));
+          } else {
+            note(check.id);
+            toast(`${check.to.label} is another merchant`, () => unanswer(check.id));
+          }
+          return;
+        case "restarted":
+          if (answer === "yes") {
+            const endedOn = check.rule.endedOn;
+            recurringRules.update(check.rule.id, { endedOn: null });
+            toast(`${check.rule.label} started again`, () => recurringRules.update(check.rule.id, { endedOn }));
+          } else {
+            note(check.id);
+            toast(`${check.rule.label}: a one-off, not marked`, () => unanswer(check.id));
+          }
+          return;
+        case "maybe":
+          if (answer === "yes") {
+            const { series } = check;
+            recurringRules.save({ merchantKey: series.key, label: series.label, cadence: series.cadence, manual: true });
+            toast(`${series.label} → recurring · ${series.txns.length} charges marked`, () => recurringRules.removeKey(series.key));
+          } else {
+            note(check.id);
+            toast(`${check.series.label}: not recurring`, () => unanswer(check.id));
+          }
+      }
+    },
+    [recurringRules, checkAnswers, asOf],
+  );
   /** The selection without its start date: what the marked charges did before the range. */
   const recurringHistory = useMemo(
     () => (reportTxns && recurringByKey.size > 0 ? selection(report, inScope(report, reportTxns, { ...view, from: "0000-01-01" }), view.path) : []),
@@ -401,7 +490,7 @@ export function App() {
   const recurringByMonth = useMemo(() => {
     if (report.id !== "monthly-trend" || recurringByKey.size === 0 || !reportTxns) return null;
     const months = new Map<string, number>();
-    for (const t of listTxns) if (recurringByKey.has(t.merchantKey) && t.spend > 0) months.set(t.date.slice(0, 7), (months.get(t.date.slice(0, 7)) ?? 0) + t.spend);
+    for (const t of listTxns) if (marks(recurringByKey, t) && t.spend > 0) months.set(t.date.slice(0, 7), (months.get(t.date.slice(0, 7)) ?? 0) + t.spend);
     if (view.to < asOf || view.from > asOf) return { months, current: null };
     const month = asOf.slice(0, 7);
     return { months, current: { month, value: (months.get(month) ?? 0) + stillDueThisMonth(recurringHistory, recurringByKey, asOf) } };
@@ -777,11 +866,11 @@ export function App() {
               recurring={{
                 ...recurringTab,
                 today: asOf,
-                onSave: (series, cadence) => {
-                  recurringRules.save({ merchantKey: series.key, label: series.label, cadence });
-                  setToast({ id: Date.now(), text: `${series.label} → recurring · ${series.txns.length} charges marked` });
-                },
-                onRemove: (key) => recurringRules.remove(key),
+                txns: txns ?? [],
+                index: recurringByKey,
+                onSave: saveRecurring,
+                onRemove: removeRecurring,
+                onAnswer: answerCheck,
               }}
             />
           ) : (
@@ -911,10 +1000,14 @@ export function App() {
         items={recurringItems}
         spent={total}
         scope={`${data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} · ${formatRange(view.from, view.to)}`}
+        checks={recurringTab.checks}
+        today={asOf}
         onPick={(i) => {
           setSearch(`"${i.label}"`);
           document.querySelector(".txns-area")?.scrollIntoView({ behavior: "smooth" });
         }}
+        onAnswer={(check, answer) => answer !== "other" && answerCheck(check, answer)}
+        onAdd={() => setRecurringOpen({ kind: "add" })}
       />
 
       {categories && (
@@ -945,6 +1038,43 @@ export function App() {
           onClose={closeSheet}
           onSave={onSave}
           onSearchMerchant={searchMerchant}
+          recurring={
+            isCharge(openTxn)
+              ? {
+                  rule: recurringByKey.get(openTxn.merchantKey) ?? null,
+                  charges: (txns ?? []).filter((t) => t.merchantKey === openTxn.merchantKey && isCharge(t)),
+                  today: asOf,
+                  onSave: (cadence) => {
+                    const rule = recurringByKey.get(openTxn.merchantKey);
+                    if (cadence === null) {
+                      if (rule) removeRecurring(rule);
+                    } else if (rule) recurringRules.update(rule.id, { cadence });
+                    else {
+                      recurringRules.save({ merchantKey: openTxn.merchantKey, label: openTxn.merchant, cadence, manual: true });
+                      setToast({ id: Date.now(), text: `${openTxn.merchant} → recurring, ${CADENCES[cadence].label.toLowerCase()}` });
+                    }
+                  },
+                }
+              : undefined
+          }
+        />
+      )}
+
+      {recurringOpen && (
+        <RecurringFlow
+          start={recurringOpen}
+          txns={txns ?? []}
+          marked={recurringByKey}
+          today={asOf}
+          onClose={() => setRecurringOpen(null)}
+          onSave={(series, settings, manual) => {
+            saveRecurring(series, settings, manual);
+            setRecurringOpen(null);
+          }}
+          onRemove={(rule) => {
+            removeRecurring(rule);
+            setRecurringOpen(null);
+          }}
         />
       )}
 
@@ -963,6 +1093,19 @@ export function App() {
       {toast && (
         <div className={`toast${toast.error ? " error" : ""}`} role="status" data-testid="toast" key={toast.id}>
           {toast.text}
+          {toast.undo && (
+            <button
+              type="button"
+              className="toast-undo"
+              onClick={() => {
+                toast.undo!();
+                setToast(null);
+              }}
+              data-testid="toast-undo"
+            >
+              Undo
+            </button>
+          )}
         </div>
       )}
     </main>
