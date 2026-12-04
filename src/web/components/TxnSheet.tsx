@@ -8,7 +8,9 @@ import { api } from "../api.js";
 import type { CategoryTree } from "../categories.js";
 import { formatDate, formatMoney } from "../format.js";
 import { confidenceLabel } from "./builder-parts.js";
+import { CADENCES, type Cadence, type RecurringRule } from "../recurring.js";
 import { GiftIcon } from "./GiftSheet.js";
+import { RecurringToggle } from "./Recurring.js";
 import { lookUpUrl } from "./RuleSheet.js";
 import { useSheet } from "./sheet.js";
 
@@ -32,6 +34,15 @@ interface Props {
   onClose(): void;
   onSave(req: RecategorizeRequest): void;
   onSearchMerchant?(txn: TxnDto): void;
+  /** For a charge: whether its merchant recurs, to mark or unmark from here. */
+  recurring?: {
+    rule: RecurringRule | null;
+    /** The merchant's charges. */
+    charges: readonly TxnDto[];
+    today: string;
+    /** A cadence marks the merchant recurring; null stops marking it. */
+    onSave(cadence: Cadence | null): void;
+  };
 }
 
 type Scope = "one" | "merchant" | "description";
@@ -74,7 +85,7 @@ const FUNNEL = "M2 3h12L9.5 8.5V13l-3 1.5V8.5z";
 const CLOSE = "M4 4l8 8M12 4l-8 8";
 const CHECK = "M3 8.5 6.5 12 13 4.5";
 
-export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, onSave, onSearchMerchant }: Props) {
+export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, onSave, onSearchMerchant, recurring }: Props) {
   const key = descriptionKey(txn.description);
   const [suggestions, setSuggestions] = useState<SuggestionsDto | null>(null);
   const candidates = suggestions?.candidates ?? [];
@@ -88,6 +99,7 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
   const [preview, setPreview] = useState<{ key: string; counts: RulePreviewCounts } | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [giftOn, setGiftOn] = useState(txn.gift);
+  const [recurringValue, setRecurringValue] = useState<Cadence | null>(recurring?.rule?.cadence ?? null);
   /** The street and the city: undefined while asked, null when there is none. */
   const [place, setPlace] = useState<string | null | undefined>(undefined);
   /** The category page is open. */
@@ -125,6 +137,7 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
   const newMerchant = renaming && name ? name : null;
   const merchantChange = newMerchant !== null && (newMerchant !== txn.merchant || txn.merchantSource === "none");
   const giftChange = giftOn !== txn.gift;
+  const recurringChange = recurring !== undefined && recurringValue !== (recurring.rule?.cadence ?? null);
   const categoryChange = selected !== null;
   const changed = merchantChange || categoryChange;
   const ruleCategory = selected ?? txn.categoryId;
@@ -168,8 +181,15 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
   const kindOrder = { expense: 0, income: 1, transfer: 2 } as const;
   const tops = [...categories.tops].sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind] || a.sort - b.sort);
 
-  const nothingToDo = !changed && !giftChange;
+  const nothingToDo = !changed && !giftChange && !recurringChange;
+  /** Only the recurring switch changed: nothing for the ledger to save. */
+  const recurringOnly = recurringChange && !changed && !giftChange;
   const save = () => {
+    if (recurringChange) recurring!.onSave(recurringValue);
+    if (recurringOnly) {
+      onClose();
+      return;
+    }
     const past = applyToPast && (counts === null || counts.count > 0);
     onSave({
       ...(selected !== null ? { categoryId: selected } : {}),
@@ -420,6 +440,10 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
 
   const buttonLabel = definition
     ? "Save rule"
+    : recurringOnly
+      ? recurringValue
+        ? `Mark recurring, ${CADENCES[recurringValue].label.toLowerCase()}`
+        : "Not recurring"
     : giftChange && !changed
       ? giftOn
         ? "Mark as gift"
@@ -573,6 +597,17 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
                   />
                 </span>,
               )}
+            {recurring && (
+              <RecurringToggle
+                rule={recurring.rule}
+                charges={recurring.charges}
+                merchantKey={txn.merchantKey}
+                label={txn.merchant}
+                today={recurring.today}
+                value={recurringValue}
+                onChange={setRecurringValue}
+              />
+            )}
           </dl>
           <div className="ts-actions">
             {onSearchMerchant && (

@@ -826,7 +826,33 @@ const generators: Generator[] = [
           },
         ]
       : [],
+
+  // --- Bills the detector can't be sure of, for marking by hand -----------------------------------
+  (day, rng) =>
+    // The dog walker, booked when needed: about monthly, every 12-40 days, for 3 or 4 walks.
+    ROVER_DAYS.has(day.epochDay % ROVER_CYCLE)
+      ? [{ merchant: "Rover", description: "ROVER.COM*DOG WALKING", amount: 23 * Math.floor(between(rng, 3, 5)), account: "sam", plaid: C.otherServices }]
+      : [],
+  (day) =>
+    // A climbing gym, cancelled after the August 2026 charge.
+    day.dom === 2 && day.date < "2026-09-01"
+      ? [{ merchant: "Brooklyn Boulders", description: "BROOKLYN BOULDERS MEMBERSHIP", amount: 165, account: "jordan", plaid: C.gym }]
+      : [],
+  (day) =>
+    // Hulu, billed as the Disney bundle from October 2026: the same bill, a new merchant.
+    day.dom === 20
+      ? [
+          day.date < "2026-10-01"
+            ? { merchant: "Hulu", description: "HULU 877-8244858", amount: 18.99, account: "sam", plaid: C.tv }
+            : { merchant: "Disney+", description: "DISNEY PLUS HULU BUNDLE", amount: 18.99, account: "sam", plaid: C.tv },
+        ]
+      : [],
 ];
+
+/** The dog walker's gaps, in days, over and over: about a month apart, but never steadily. */
+const ROVER_GAPS = [21, 34, 15, 38, 26, 12, 31, 40, 19, 29];
+const ROVER_CYCLE = ROVER_GAPS.reduce((a, b) => a + b, 0);
+const ROVER_DAYS = new Set(ROVER_GAPS.map((_, i) => ROVER_GAPS.slice(0, i).reduce((a, b) => a + b, 0)));
 
 // ---------------------------------------------------------------------------------------
 
