@@ -9,6 +9,8 @@ import { formatDate, formatMoney, formatRange } from "../format.js";
 import { describePredicate, ruleTitle } from "../rules-text.js";
 import { Amount, confidenceLabel } from "./builder-parts.js";
 import { GiftIcon } from "./GiftSheet.js";
+import { RecurringToggle } from "./Recurring.js";
+import { CADENCES, type Cadence, type RecurringRule } from "../recurring.js";
 import { useSheet } from "./sheet.js";
 
 /** What the sheet is about: one transaction (from a report), a rules builder group, or a rule. */
@@ -31,6 +33,15 @@ interface Props {
   applied?: TxnDto[];
   /** Show every transaction from this transaction's merchant. */
   onSearchMerchant?(txn: TxnDto): void;
+  /** For a charge: whether its merchant recurs, to mark or unmark from here. */
+  recurring?: {
+    rule: RecurringRule | null;
+    /** The merchant's charges. */
+    charges: readonly TxnDto[];
+    today: string;
+    /** A cadence marks the merchant recurring; null stops marking it. */
+    onSave(cadence: Cadence | null): void;
+  };
 }
 
 /** A web search for the merchant, to work out who an unfamiliar one is. */
@@ -84,7 +95,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString
  * For a rule already saved: what it sets (the merchant and the category, to change), what it
  * matches (as it is), and the transactions it has set; or delete it.
  */
-export function RuleSheet({ subject, categories, uiContext, onClose, onSave, onSaveRule, onDeleteRule, applied, onSearchMerchant }: Props) {
+export function RuleSheet({ subject, categories, uiContext, onClose, onSave, onSaveRule, onDeleteRule, applied, onSearchMerchant, recurring }: Props) {
   const txn = subject.kind === "txn" ? subject.txn : null;
   const group = subject.kind === "group" ? subject.group : null;
   const rule = subject.kind === "rule" ? subject : null;
@@ -114,6 +125,8 @@ export function RuleSheet({ subject, categories, uiContext, onClose, onSave, onS
   const [appliedLimit, setAppliedLimit] = useState(APPLIED_PAGE);
   const [giftOn, setGiftOn] = useState(txn?.gift ?? false);
   const giftChange = txn !== null && giftOn !== txn.gift;
+  const [recurringValue, setRecurringValue] = useState<Cadence | null>(recurring?.rule?.cadence ?? null);
+  const recurringChange = recurring !== undefined && recurringValue !== (recurring.rule?.cadence ?? null);
   const sheet = useRef<HTMLDivElement>(null);
   useSheet(sheet, onClose);
 
@@ -204,13 +217,20 @@ export function RuleSheet({ subject, categories, uiContext, onClose, onSave, onS
   }, [candidates, group, suggestions, categories]);
   const results = useMemo(() => categories.search(query), [categories, query]);
 
-  const nothingToDo = txn ? selected === null && !merchantChange && definition === null && !giftChange : proposed === null;
+  const nothingToDo = txn ? selected === null && !merchantChange && definition === null && !giftChange && !recurringChange : proposed === null;
+  /** Only the recurring switch changed: nothing for the ledger to save. */
+  const recurringOnly = recurringChange && selected === null && !merchantChange && definition === null && !giftChange;
 
   // The sheet closes at once: the change is shown, and saved behind it. Without a count yet,
   // the past is changed if asked; with one of nothing, there is nothing to change.
   const save = () => {
     const past = applyToPast && (counts === null || counts.count > 0);
     if (txn) {
+      if (recurringChange) recurring!.onSave(recurringValue);
+      if (recurringOnly) {
+        onClose();
+        return;
+      }
       onSave?.({
         ...(selected !== null ? { categoryId: selected } : {}),
         ...(merchantChange ? { merchant: newMerchant! } : {}),
@@ -237,6 +257,10 @@ export function RuleSheet({ subject, categories, uiContext, onClose, onSave, onS
         : "No changes"
       : nothingToDo
         ? "Pick a category, or rename"
+        : recurringOnly
+          ? recurringValue
+            ? `Mark recurring, ${CADENCES[recurringValue].label.toLowerCase()}`
+            : "Not recurring"
         : giftChange && selected === null && !merchantChange && !definition
           ? giftOn
             ? "Mark as a gift"
@@ -656,6 +680,18 @@ export function RuleSheet({ subject, categories, uiContext, onClose, onSave, onS
                 <input type="checkbox" role="switch" className="switch" checked={giftOn} onChange={(e) => setGiftOn(e.target.checked)} data-testid="gift-toggle" />
               </label>
             </section>
+          )}
+
+          {txn && recurring && (
+            <RecurringToggle
+              rule={recurring.rule}
+              charges={recurring.charges}
+              merchantKey={txn.merchantKey}
+              label={txn.merchant}
+              today={recurring.today}
+              value={recurringValue}
+              onChange={setRecurringValue}
+            />
           )}
 
           <section aria-labelledby="sheet-rule-label" className="sheet-rule">

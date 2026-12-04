@@ -2,7 +2,19 @@ import { describe, expect, it } from "vitest";
 import type { TxnDto } from "../src/shared/api.js";
 import { generateSample } from "../src/server/sample/generate.js";
 import { merchantDisplay, merchantKey } from "../src/shared/merchant.js";
-import { detectRecurring, recurringSpend, seriesOf, stillDueThisMonth, SUGGEST_AT, type Cadence, type RecurringRule } from "../src/web/recurring.js";
+import {
+  checkIns,
+  detectRecurring,
+  guessCadence,
+  marks,
+  recurringSpend,
+  ruleIndex,
+  seriesOf,
+  stillDueThisMonth,
+  SUGGEST_AT,
+  type Cadence,
+  type RecurringRule,
+} from "../src/web/recurring.js";
 
 let nextId = 1;
 const charge = (merchantKey: string, date: string, amount: number, pending = false): TxnDto => ({
@@ -32,6 +44,18 @@ const charge = (merchantKey: string, date: string, amount: number, pending = fal
 });
 const rules = (...rs: Array<[string, Cadence]>) =>
   new Map<string, RecurringRule>(rs.map(([k, cadence]) => [k, { id: k, merchantKey: k, label: k, cadence, createdAt: "" }]));
+/** The sample dataset, as the app sees it. */
+const sample = (seed: number, end: string): TxnDto[] =>
+  generateSample(seed, end).map((t, i) => ({
+    ...charge("", t.date, 0),
+    id: i + 1,
+    amount: t.type === "deposit" ? Math.abs(t.amount) : -Math.abs(t.amount),
+    merchant: merchantDisplay(t.merchant, t.description),
+    merchantKey: merchantKey(t.merchant, t.description),
+    description: t.description,
+    type: t.type,
+    pending: t.pending,
+  }));
 /** A charge of `amount` on the `day` of each month from `from` (YYYY-MM) through `to`. */
 const monthly = (key: string, day: number, amount: number, from: string, to: string) => {
   const out: TxnDto[] = [];
@@ -130,16 +154,7 @@ describe("recurring", () => {
 
     it("in the sample data, without suggesting the household's habits", () => {
       const end = "2026-12-03";
-      const txns: TxnDto[] = generateSample(235, end).map((t, i) => ({
-        ...charge("", t.date, 0),
-        id: i + 1,
-        amount: t.type === "deposit" ? Math.abs(t.amount) : -Math.abs(t.amount),
-        merchant: merchantDisplay(t.merchant, t.description),
-        merchantKey: merchantKey(t.merchant, t.description),
-        description: t.description,
-        type: t.type,
-        pending: t.pending,
-      }));
+      const txns = sample(235, end);
       const found = new Map(suggested(txns, end).map((s) => [s.label, s.cadence]));
       expect(found.get("Brightwell Cleaning")).toBe("monthly");
       expect(found.get("Brooklyn Music School")).toBe("bimonthly");
@@ -149,5 +164,97 @@ describe("recurring", () => {
       }
     });
   });
-});
 
+  describe("by hand", () => {
+    const rule = (key: string, cadence: Cadence, more: Partial<RecurringRule> = {}): RecurringRule => ({ id: key, merchantKey: key, label: key, cadence, createdAt: "", ...more });
+
+    it("guesses a cadence from any number of charges", () => {
+      expect(guessCadence([charge("prime", "2026-03-14", 139)])).toBe("monthly");
+      expect(guessCadence([charge("prime", "2025-03-14", 139), charge("prime", "2026-03-14", 139)])).toBe("yearly");
+      const uneven = [0, 21, 55, 70, 108, 134].map((d) => charge("walker", new Date(Date.UTC(2026, 0, 1 + d)).toISOString().slice(0, 10), 69));
+      expect(guessCadence(uneven)).toBe("monthly");
+    });
+
+    it("marks a merchant's other names, up to its end, near its amount", () => {
+      const r = ruleIndex([rule("gym", "monthly", { aliases: ["gym2"], endedOn: "2026-08-02", amount: 185 })]);
+      expect(marks(r, charge("gym", "2026-08-02", 185))).toBe(true);
+      expect(marks(r, charge("gym2", "2026-07-02", 190))).toBe(true);
+      // After it ended; a class pack far from $185.
+      expect(marks(r, charge("gym", "2026-09-02", 185))).toBe(false);
+      expect(marks(r, charge("gym", "2026-07-15", 40))).toBe(false);
+      expect(marks(r, charge("other", "2026-07-02", 185))).toBe(false);
+    });
+
+    it("expects nothing of a bill that ended, and averages it over the months it ran", () => {
+      const gym = monthly("gym", 2, 185, "2026-01", "2026-12");
+      const r = ruleIndex([rule("gym", "monthly", { endedOn: "2026-06-02" })]);
+      expect(stillDueThisMonth(gym.filter((t) => t.date <= "2026-06-30"), r, "2026-06-20")).toBe(0);
+      // Its charges after the end aren't marked: 6 of the 11 a year surely holds, as for any that stopped.
+      const [item] = recurringSpend(gym, gym, r, "2026-01-01", "2026-12-31");
+      expect(item).toMatchObject({ count: 6, perMonth: 100.91 });
+      // A short range after it ended holds nothing of it, even between two of its charges.
+      expect(recurringSpend([], gym.filter((t) => t.date <= "2026-06-30"), r, "2026-10-03", "2026-10-31")).toEqual([]);
+    });
+
+    it("asks whether an overdue bill ended, and not again until a cycle later once told it hasn't", () => {
+      const gym = monthly("gym", 2, 185, "2026-01", "2026-08");
+      const rules = [rule("gym", "monthly")];
+      const [c] = checkIns(gym, rules, "2026-12-03", {});
+      expect(c).toMatchObject({ kind: "overdue", id: "overdue:gym@2026-08-02", series: { last: "2026-08-02", next: "2026-09-02" } });
+      expect(checkIns(gym, rules, "2026-12-03", { [c!.id]: "2027-01-03" })).toEqual([]);
+      expect(checkIns(gym, rules, "2027-01-03", { [c!.id]: "2027-01-03" })).toHaveLength(1);
+      // Not overdue yet: a monthly bill is late after about 55 days.
+      expect(checkIns(gym, rules, "2026-09-20", {})).toEqual([]);
+      // Ended: nothing to ask, until it charges again.
+      const ended = [rule("gym", "monthly", { endedOn: "2026-08-02" })];
+      expect(checkIns(gym, ended, "2026-12-03", {})).toEqual([]);
+      expect(checkIns([...gym, charge("gym", "2026-11-30", 185)], ended, "2026-12-03", {})).toEqual([
+        expect.objectContaining({ kind: "restarted", charge: expect.objectContaining({ date: "2026-11-30" }) }),
+      ]);
+    });
+
+    it("asks whether a new merchant at the same price is the same bill", () => {
+      const txns = [...monthly("hulu", 20, 18.99, "2026-01", "2026-09"), ...monthly("disney", 20, 18.99, "2026-10", "2026-11")];
+      const [c] = checkIns(txns, [rule("hulu", "monthly")], "2026-12-03", {});
+      expect(c).toMatchObject({ kind: "renamed", to: { key: "disney" } });
+      // Told no: it asks whether it ended instead.
+      expect(checkIns(txns, [rule("hulu", "monthly")], "2026-12-03", { [c!.id]: "9999-12-31" })).toEqual([expect.objectContaining({ kind: "overdue" })]);
+      // One charge at the same price is a coincidence; so is a price 20% off.
+      const once = [...monthly("hulu", 20, 18.99, "2026-01", "2026-09"), charge("shop", "2026-10-20", 18.99)];
+      expect(checkIns(once, [rule("hulu", "monthly")], "2026-12-03", {})[0]).toMatchObject({ kind: "overdue" });
+      const pricier = [...monthly("hulu", 20, 18.99, "2026-01", "2026-09"), ...monthly("disney", 20, 22.99, "2026-10", "2026-11")];
+      expect(checkIns(pricier, [rule("hulu", "monthly")], "2026-12-03", {})[0]).toMatchObject({ kind: "overdue" });
+    });
+
+    it("asks about an uneven monthly charge, once", () => {
+      const days = [0, 21, 55, 70, 108, 134, 146, 177, 217, 236, 265, 286, 320];
+      const walker = days.map((d, i) => charge("walker", new Date(Date.UTC(2026, 0, 10 + d)).toISOString().slice(0, 10), i % 3 ? 69 : 92));
+      const today = "2026-12-03";
+      expect(detectRecurring(walker, today).filter((s) => s.confidence >= SUGGEST_AT)).toEqual([]);
+      expect(checkIns(walker, [], today, {})).toEqual([expect.objectContaining({ kind: "maybe", id: "maybe:walker", series: expect.objectContaining({ cadence: "monthly" }) })]);
+      expect(checkIns(walker, [], today, { "maybe:walker": "9999-12-31" })).toEqual([]);
+      expect(checkIns(walker, [rule("walker", "monthly")], today, {})).toEqual([]);
+      // A habit's visits clump: two a few days apart are not a bill's.
+      const clumped = [...walker, charge("walker", "2026-01-12", 69)];
+      expect(checkIns(clumped, [], today, {})).toEqual([]);
+    });
+
+    it("in the sample data: the dog walker, the cancelled gym and Hulu's new name", () => {
+      for (const seed of [235, 1, 2, 3, 4, 5]) {
+        for (const end of ["2026-06-15", "2026-12-03", "2027-03-01"]) {
+          const txns = sample(seed, end);
+          const exclude = new Set(detectRecurring(txns, end).filter((s) => !s.lapsed && s.confidence >= SUGGEST_AT).map((s) => s.key));
+          const maybes = checkIns(txns, [], end, {}, exclude).map((c) => (c.kind === "maybe" ? c.series.label : c.kind));
+          expect(maybes, `${seed} ${end}`).toContain("Rover");
+          expect(maybes.length).toBeLessThanOrEqual(3);
+          for (const habit of ["Trader Joe's", "Whole Foods Market", "Park Slope Deli Grocery", "Uber", "Lyft", "Amazon", "Fresh Cuts Barbershop"]) expect(maybes).not.toContain(habit);
+          if (end === "2026-06-15") continue;
+          const marked = [rule(merchantKey("Hulu", ""), "monthly"), rule(merchantKey("Brooklyn Boulders", ""), "monthly")];
+          const asked = checkIns(txns, marked, end, {}, exclude).filter((c) => c.kind !== "maybe");
+          expect(asked.map((c) => c.kind).sort()).toEqual(["overdue", "renamed"]);
+          expect(asked.find((c) => c.kind === "renamed")).toMatchObject({ to: { label: "Disney+" } });
+        }
+      }
+    });
+  });
+});
