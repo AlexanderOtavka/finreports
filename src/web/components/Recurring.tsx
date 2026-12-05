@@ -26,7 +26,7 @@ export function RepeatIcon() {
   );
 }
 
-/** The usual charge: "$17.99", or "~$112" for one that moves around. */
+/** The usual payment: "$17.99", or "~$112" for one that moves around. */
 const usual = (s: RecurringSeries) => (s.varies ? `~${formatMoneyShort(s.typical)}` : formatMoney(s.typical));
 
 /**
@@ -184,8 +184,9 @@ export function RecurringSheet({ subject, today, onClose, onSave, onRemove }: Sh
     [cadence, subject.series, today],
   );
   const recent = [...series.txns].reverse().slice(0, 6);
-  const max = Math.max(...series.txns.map((t) => -t.amount));
-  const bars = series.txns.slice(-12);
+  // A bar a payment: a rent paid in two is one bar, its whole.
+  const bars = series.payments.slice(-12);
+  const max = Math.max(...bars.map((p) => p.amount));
   const edited = !rule || cadence !== rule.cadence;
 
   return (
@@ -253,7 +254,7 @@ export function RecurringSheet({ subject, today, onClose, onSave, onRemove }: Sh
             <div className="rec-stats">
               <div>
                 <span className="rec-stat">{usual(series)}</span>
-                <span className="muted">{series.varies ? "usual charge, varies" : "each charge"}</span>
+                <span className="muted">{series.varies ? "usual payment, varies" : "each payment"}</span>
               </div>
               <div>
                 <span className="rec-stat">≈{formatMoneyShort(series.perMonth)}</span>
@@ -265,8 +266,8 @@ export function RecurringSheet({ subject, today, onClose, onSave, onRemove }: Sh
               </div>
             </div>
             <div className="rec-bars" aria-hidden="true">
-              {bars.map((t) => (
-                <span key={t.id} className="rec-bar" style={{ height: `${Math.max(8, (-t.amount / max) * 100)}%` }} title={`${formatDate(t.date)} ${formatMoney(-t.amount)}`} />
+              {bars.map((p) => (
+                <span key={p.txns[0]!.id} className="rec-bar" style={{ height: `${Math.max(8, (p.amount / max) * 100)}%` }} title={`${formatDate(p.date)} ${formatMoney(p.amount)}`} />
               ))}
             </div>
             <div className="rec-bars-axis muted" aria-hidden="true">
@@ -371,7 +372,7 @@ export function RecurringCard({ items, spent, scope, onPick }: CardProps) {
                 <span className="ranked-label">{i.label}</span>
                 <span className="muted rec-row-meta">
                   {CADENCES[i.rule.cadence].label} ·{" "}
-                  {i.count > 0 ? `${plural(i.count, "charge")} · avg ${formatMoney(i.perCharge)}` : `none in range · usually ${formatMoney(i.perCharge)}`}
+                  {i.count > 0 ? `${plural(i.count, "payment")} · avg ${formatMoney(i.perCharge)}` : `none in range · usually ${formatMoney(i.perCharge)}`}
                 </span>
               </span>
               <span className="rec-row-value">

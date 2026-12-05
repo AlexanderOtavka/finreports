@@ -30,7 +30,9 @@ export interface RecurringSeries {
   cadence: Cadence;
   /** Charges, oldest first. */
   txns: TxnDto[];
-  /** The usual charge (the median), as a positive number. */
+  /** The charges as payments (a split payment is one), oldest first. */
+  payments: Payment[];
+  /** The usual payment (the median), as a positive number. */
   typical: number;
   /** Whether the amount moves around (a utility bill) rather than staying put (a subscription). */
   varies: boolean;
@@ -66,6 +68,41 @@ const median = (xs: number[]) => {
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;
 };
 
+/**
+ * One payment of a bill: its charges, a few days apart at most. Rent is sometimes paid in two,
+ * the rent on the 1st and the utilities balance a few days later; that is one month's rent,
+ * not two charges of half of it. `date` is its first charge's, `amount` all of them, positive.
+ */
+export interface Payment {
+  date: string;
+  amount: number;
+  txns: TxnDto[];
+}
+
+/**
+ * How many days after a payment's first charge a charge is still part of it: the cadence's
+ * slack for a bill of a month or more (5 days for a monthly one). Any longer, and a habit's two
+ * visits in a week (the movies) would pass for one monthly bill. Weekly and every other week,
+ * only the same day: those are visits.
+ */
+const splitWithin = (cadence: Cadence) => (CADENCES[cadence].months ? CADENCES[cadence].slack : 0);
+
+const byDate = (a: TxnDto, b: TxnDto) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id);
+
+/** One merchant's charges as payments at `cadence`, oldest first. */
+export function paymentsOf(charges: readonly TxnDto[], cadence: Cadence): Payment[] {
+  const within = splitWithin(cadence);
+  const out: Payment[] = [];
+  for (const t of [...charges].sort(byDate)) {
+    const p = out.at(-1);
+    if (p && days(p.date, t.date) <= within) {
+      p.amount = Math.round((p.amount - t.amount) * 100) / 100;
+      p.txns.push(t);
+    } else out.push({ date: t.date, amount: -t.amount, txns: [t] });
+  }
+  return out;
+}
+
 /** A charge that counts: money out to a merchant, not a transfer, not a gift (which would give it away). */
 const isCharge = (t: TxnDto) => t.type === "withdrawal" && t.amount < 0 && !t.gift && !t.pending;
 
@@ -86,15 +123,21 @@ export function detectRecurring(txns: readonly TxnDto[], today: string): Recurri
 
 /** `all` (one merchant's charges) as a series, or null if they don't look recurring. */
 export function seriesOf(key: string, all: TxnDto[], today: string, force?: Cadence): RecurringSeries | null {
-  // One charge a day at most: two on the same day are one visit.
-  const byDay = new Map<string, TxnDto>();
-  for (const t of [...all].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id - b.id))) if (!byDay.has(t.date)) byDay.set(t.date, t);
-  const charges = [...byDay.values()];
+  const sorted = [...all].sort(byDate);
+  // The cadence, from the days with a charge (two on the same day are one visit). A payment
+  // split in two now and then makes a short gap and a long one, which leave the median be.
+  let cadence = force;
+  if (!cadence) {
+    const visits = paymentsOf(sorted, "weekly");
+    if (visits.length < 3) return null;
+    const typicalGap = median(visits.slice(1).map((p, i) => days(visits[i]!.date, p.date)));
+    cadence = (Object.keys(CADENCES) as Cadence[]).find((c) => Math.abs(typicalGap - CADENCES[c].days) <= CADENCES[c].slack);
+    if (!cadence) return null;
+  }
+  // Then the dates and amounts are the payments', a split one counted once, in full.
+  const charges = paymentsOf(sorted, cadence);
   if (charges.length < (force ? 1 : 3)) return null;
-  const gaps = charges.slice(1).map((t, i) => days(charges[i]!.date, t.date));
-  const typicalGap = gaps.length ? median(gaps) : CADENCES[force ?? "monthly"].days;
-  const cadence = force ?? (Object.keys(CADENCES) as Cadence[]).find((c) => Math.abs(typicalGap - CADENCES[c].days) <= CADENCES[c].slack);
-  if (!cadence) return null;
+  const gaps = charges.slice(1).map((p, i) => days(charges[i]!.date, p.date));
   const { days: period, slack } = CADENCES[cadence];
   // Steady dates: most gaps are about one cycle (a skipped month is two cycles, and still steady).
   const onCycle = (g: number) => {
@@ -121,7 +164,7 @@ export function seriesOf(key: string, all: TxnDto[], today: string, force?: Cade
   const minCount = cadence === "weekly" ? 8 : cadence === "biweekly" ? 5 : 3;
   if (!force && (dateScore < 0.8 || charges.length < minCount)) return null;
 
-  const amounts = charges.map((t) => -t.amount);
+  const amounts = charges.map((p) => p.amount);
   const typical = median(amounts);
   const deviations = amounts.map((a) => Math.abs(a - typical) / typical).sort((a, b) => a - b);
   const varies = deviations.at(-1)! > 0.02;
@@ -139,13 +182,14 @@ export function seriesOf(key: string, all: TxnDto[], today: string, force?: Cade
   const lapsed = days(last, today) > period + slack * 2 + Math.min(period * 0.5, 20);
 
   const counts = new Map<string, number>();
-  for (const t of charges) counts.set(t.merchant, (counts.get(t.merchant) ?? 0) + 1);
+  for (const t of sorted) counts.set(t.merchant, (counts.get(t.merchant) ?? 0) + 1);
   const label = [...counts].sort((a, b) => b[1] - a[1])[0]![0];
   return {
     key,
     label,
     cadence,
-    txns: charges,
+    txns: sorted,
+    payments: charges,
     typical: Math.round(typical * 100) / 100,
     varies,
     perMonth: Math.round(typical * CADENCES[cadence].perMonth * 100) / 100,
@@ -210,7 +254,7 @@ export const marks = (rules: ReadonlyMap<string, RecurringRule>, t: TxnDto) =>
  * What the marked charges still due this month (the one `today` is in) should come to: for each
  * rule, its next charges at its cadence from the last one in `history` (the report's selection,
  * not limited to its range: a rule's charges outside the drill path or accounts don't count),
- * each at its usual amount. A charge due earlier this month that has not come yet is late, not
+ * each at its usual payment (a split one in full). A charge due earlier this month that has not come yet is late, not
  * skipped: it counts. A rule that has lapsed expects nothing. Pending charges have landed.
  */
 export function stillDueThisMonth(history: readonly TxnDto[], rules: ReadonlyMap<string, RecurringRule>, today: string): number {
@@ -236,12 +280,13 @@ export function stillDueThisMonth(history: readonly TxnDto[], rules: ReadonlyMap
 export interface RecurringSpend {
   rule: RecurringRule;
   label: string;
-  count: number;
   total: number;
-  /** Per charge, over the range. */
+  /** Payments in the range: a payment split in two is one. */
+  count: number;
+  /** Per payment, over the range. */
   perCharge: number;
   /**
-   * What it costs a month: the charge, at its cadence, times the share of the range's charges
+   * What it costs a month: the payment, at its cadence, times the share of the range's charges
    * that came (a subscription cancelled half way through costs half). Not the total over the
    * range's months: a range clips months, so it can hold 12 monthly charges in 11 months.
    */
@@ -265,27 +310,38 @@ export function recurringSpend(
   to: string,
 ): RecurringSpend[] {
   const span = days(from, to) + 1;
-  const by = new Map<string, { count: number; total: number; dates: Set<string>; usual?: number }>();
-  for (const t of txns) {
-    if (!marks(rules, t)) continue;
-    const g = by.get(t.merchantKey) ?? by.set(t.merchantKey, { count: 0, total: 0, dates: new Set() }).get(t.merchantKey)!;
-    g.total += -t.amount;
-    if (!g.dates.has(t.date)) g.count += 1;
-    g.dates.add(t.date);
+  const inRange = new Map<string, TxnDto[]>();
+  for (const t of txns) if (marks(rules, t)) (inRange.get(t.merchantKey) ?? inRange.set(t.merchantKey, []).get(t.merchantKey)!).push(t);
+  const by = new Map<string, { count: number; total: number; paid: number; usual?: number }>();
+  for (const [key, charges] of inRange) {
+    const cadence = rules.get(key)!.cadence;
+    // A payment begun before the range (the rent on the 31st, the utilities on the 3rd) is not
+    // one of the range's: its rest would pass for a whole, small payment.
+    const lookback = addDays(from, -splitWithin(cadence));
+    const earlier = history.filter((t) => t.merchantKey === key && marks(rules, t) && t.date < from && t.date >= lookback);
+    const payments = paymentsOf([...earlier, ...charges], cadence).filter((p) => p.date >= from);
+    if (payments.length === 0) continue; // only the rest of one: as if none came, below
+    by.set(key, {
+      count: payments.length,
+      total: charges.reduce((s, t) => s - t.amount, 0),
+      paid: payments.reduce((s, p) => s + p.amount, 0),
+    });
   }
   const before = new Map<string, TxnDto[]>();
   for (const t of history) {
-    if (!marks(rules, t) || by.has(t.merchantKey) || t.date >= from) continue;
+    // All of it, up to the range's end: the rest of a payment begun before the range is part of it.
+    if (!marks(rules, t) || by.has(t.merchantKey) || t.date > to) continue;
     (before.get(t.merchantKey) ?? before.set(t.merchantKey, []).get(t.merchantKey)!).push(t);
   }
   for (const [key, charges] of before) {
     const s = seriesOf(key, charges, to, rules.get(key)!.cadence);
-    if (s && !s.lapsed && s.next > to) by.set(key, { count: 0, total: 0, dates: new Set(), usual: s.typical });
+    if (s && !s.lapsed && s.next > to) by.set(key, { count: 0, total: (inRange.get(key) ?? []).reduce((sum, t) => sum - t.amount, 0), paid: 0, usual: s.typical });
   }
   return [...by]
     .map(([key, g]) => {
       const rule = rules.get(key)!;
-      const perCharge = g.usual ?? g.total / g.count;
+      // Per payment, not per charge: a rent paid in two in some months is not a cheaper rent.
+      const perCharge = g.usual ?? (g.count > 0 ? g.paid / g.count : 0);
       const cadence = CADENCES[rule.cadence];
       // Whole cycles the range surely holds a charge for; a clipped one may or may not have one.
       const expected = Math.max(1, Math.floor(span / cadence.days));

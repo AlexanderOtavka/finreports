@@ -90,6 +90,56 @@ describe("recurring", () => {
     expect(recurringSpend([], old, rules(["old", "monthly"]), "2026-10-02", "2026-10-31")).toEqual([]);
   });
 
+  describe("a payment split in two", () => {
+    // Rent and utilities, $3,850 a month: paid together, except in March, June, September and
+    // November, when the rent went on the 1st and the utilities $200 balance on the 4th.
+    const SPLIT = ["03", "06", "09", "11"];
+    const rentAndUtilities = (to = "2026-12") =>
+      monthly("rent", 1, 3850, "2026-01", to).flatMap((t) =>
+        SPLIT.includes(t.date.slice(5, 7)) ? [{ ...t, amount: -3650 }, charge("rent", `${t.date.slice(0, 8)}04`, 200)] : [t],
+      );
+    const r = rules(["rent", "monthly"]);
+
+    it("averages a month by its payments, not by its charges", () => {
+      const txns = rentAndUtilities();
+      expect(txns).toHaveLength(16);
+      const [item] = recurringSpend(txns, txns, r, "2026-01-01", "2026-12-04");
+      // 16 charges averaged $2,887.50; 12 payments are $3,850 each.
+      expect(item).toMatchObject({ count: 12, total: 46_200, perCharge: 3850, perMonth: 3850 });
+    });
+
+    it("is one payment, at its whole amount, to the series", () => {
+      const s = seriesOf("rent", rentAndUtilities("2026-11"), "2026-11-20", "monthly")!;
+      expect(s.payments).toHaveLength(11);
+      expect(s.txns).toHaveLength(15);
+      expect(s).toMatchObject({ typical: 3850, varies: false, last: "2026-11-01", next: "2026-12-01", perMonth: 3850 });
+    });
+
+    it("projects the whole payment still due", () => {
+      // Most months split: the median charge would be the $3,650 rent alone, or the $200.
+      const often = monthly("rent", 1, 3850, "2026-01", "2026-11").flatMap((t, i) =>
+        i % 3 === 0 ? [t] : [{ ...t, amount: -3650 }, charge("rent", `${t.date.slice(0, 8)}04`, 200)],
+      );
+      expect(stillDueThisMonth(often, r, "2026-11-30")).toBe(0);
+      expect(stillDueThisMonth(often.filter((t) => t.date < "2026-11-01"), r, "2026-11-01")).toBe(3850);
+    });
+
+    it("is still detected as monthly", () => {
+      const [s] = detectRecurring(rentAndUtilities("2026-11"), "2026-11-20");
+      expect(s).toMatchObject({ key: "rent", cadence: "monthly", typical: 3850 });
+      expect(s!.confidence).toBeGreaterThanOrEqual(SUGGEST_AT);
+    });
+
+    it("does not count the rest of a payment begun before the range", () => {
+      // Paid Oct 30 and Nov 2: November's range holds only the $200 rest of it.
+      const txns = [charge("rent", "2026-09-30", 3850), charge("rent", "2026-10-30", 3650), charge("rent", "2026-11-02", 200)];
+      const inRange = txns.filter((t) => t.date >= "2026-11-01");
+      expect(recurringSpend(inRange, txns, r, "2026-11-01", "2026-11-25")).toEqual([
+        expect.objectContaining({ count: 0, total: 200, perCharge: 3850, perMonth: 3850 }),
+      ]);
+    });
+  });
+
   describe("detects a large bill whose amount moves 5-10%", () => {
     /** What the Rules tab would suggest. */
     const suggested = (txns: TxnDto[], today: string) => detectRecurring(txns, today).filter((s) => !s.lapsed && s.confidence >= SUGGEST_AT);
@@ -143,6 +193,8 @@ describe("recurring", () => {
       const found = new Map(suggested(txns, end).map((s) => [s.label, s.cadence]));
       expect(found.get("Brightwell Cleaning")).toBe("monthly");
       expect(found.get("Brooklyn Music School")).toBe("bimonthly");
+      // The rent, though paid in two now and then.
+      expect(found.get("Bergen St Properties")).toBe("monthly");
       // Groceries, restaurants, coffee and the barber come often, but not like a bill.
       for (const habit of ["Trader Joe's", "Whole Foods Market", "Park Slope Deli Grocery", "Uber", "Fresh Cuts Barbershop", "Slope Cellars", "Amazon"]) {
         expect(found.has(habit), habit).toBe(false);

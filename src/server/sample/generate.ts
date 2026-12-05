@@ -349,6 +349,16 @@ const TRIP_CENTER: Record<(typeof TRIPS)[number]["place"], readonly [number, num
 };
 
 /** Plaid's details for this charge, and the notes and tags a careful person added. */
+/**
+ * A month's rent: the building's utilities share, and whether it was paid apart from the rent
+ * (about one month in three), and on which day (the 3rd to the 6th). Seeded by the month alone,
+ * so the 1st and the later day agree.
+ */
+function rentMonth(year: number, month: number): { split: boolean; splitOn: number; utilities: number } {
+  const rng = prng(hashString(`rent|${year}-${month}`));
+  return { split: rng() < 0.35, splitOn: 3 + Math.floor(rng() * 4), utilities: cents(between(rng, 140, 230)) };
+}
+
 function detailsFor(e: Emit, day: Day): Pick<SampleTxn, "website" | "location" | "notes" | "tags"> {
   const name = e.merchant ?? e.description;
   const known = MERCHANT_DETAILS.find((d) => d.match.test(name));
@@ -425,18 +435,16 @@ const generators: Generator[] = [
       : [],
 
   // --- Housing and utilities -------------------------------------------------------------
-  (day) =>
-    day.dom === 1
-      ? [
-          {
-            merchant: "Bergen St Properties",
-            description: "ACH DEBIT BERGEN ST PROPERTIES LLC RENT",
-            amount: 3650,
-            account: "chk",
-            plaid: C.rent,
-          },
-        ]
-      : [],
+  (day) => {
+    // Rent and the building's utilities (heat, hot water, gas), usually in one payment on the
+    // 1st. Some months the utilities balance is paid on its own a few days later.
+    const { split, splitOn, utilities } = rentMonth(day.year, day.month);
+    const pay = (amount: number) => [
+      { merchant: "Bergen St Properties", description: "ACH DEBIT BERGEN ST PROPERTIES LLC RENT", amount, account: "chk", plaid: C.rent },
+    ];
+    if (day.dom === 1) return pay(split ? 3650 : cents(3650 + utilities));
+    return split && day.dom === splitOn ? pay(utilities) : [];
+  },
   (day, rng) =>
     isFirstBusinessDayFrom(day, 18)
       ? [{ merchant: "Con Edison", description: "CON ED OF NY INTELL CK", amount: conEdBill(day, rng), account: "jordan", plaid: C.power }]
