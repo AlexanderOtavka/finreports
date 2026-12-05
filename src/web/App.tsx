@@ -1,7 +1,8 @@
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { OTHER_KEY } from "../reports/category-drilldown.js";
 import { findReport, REPORTS } from "../reports/index.js";
 import { inScope, projection, runReport, selection, toReportTxn } from "../reports/run.js";
+import type { ReportTxn } from "../reports/types.js";
 import type { RangePreset } from "../reports/types.js";
 import type { AccountDto, RecategorizeRequest, TxnDto, UiContext } from "../shared/api.js";
 import { withGift } from "../shared/gift.js";
@@ -12,6 +13,8 @@ import { CategoryTree } from "./categories.js";
 import { AccountFilter } from "./components/AccountFilter.js";
 import { Chart } from "./components/Chart.js";
 import { TxnSheet } from "./components/TxnSheet.js";
+import { SearchBox, SearchStatus } from "./components/SearchBox.js";
+import { Hl, SearchIcon } from "./components/search-parts.js";
 import { RulesBuilder } from "./components/RulesBuilder.js";
 import { RecurringCard, RecurringFlow, type CheckAnswer, type RecurringStart } from "./components/Recurring.js";
 import { TabIcon } from "./components/TabIcon.js";
@@ -43,6 +46,7 @@ import { clearSnapshot, loadSnapshot, saveSnapshot, type Snapshot } from "./stor
 import { useUpdateReady } from "./sw-client.js";
 import { ruleTitle } from "./rules-text.js";
 import { chartTheme, useDarkMode } from "./theme.js";
+import { parseQuery, TxnSearch } from "./search.js";
 
 // ---------------------------------------------------------------------------------------
 // URL state: the report, range and drill path live in the query string, so reload, share and
@@ -55,10 +59,17 @@ import { chartTheme, useDarkMode } from "./theme.js";
 // The account filter (`accounts=a,b`, absent for all) is read from the URL only when the page
 // loads: from then on it sticks, through report tabs, links between reports, and the back
 // button, until it is changed with the filter itself.
+//
+// The search (`q=coffee+>5`, the syntax of `search.ts`) narrows the chart and the list
+// together. Like the account filter it sticks, through tabs, ranges, drills, links between
+// reports and the back button, until it is cleared; unlike it, it is kept in the URL as it is
+// typed, and an empty one is not kept at all.
 
 interface ViewState extends ReportQuery {
   /** The preset the dates come from, or null for a custom range. */
   range: RangePreset | null;
+  /** The search's text; "" while its box is open and empty, null while it is closed. */
+  q: string | null;
 }
 
 const presetView = (range: RangePreset) => ({ range, ...presetRange(range) });
@@ -69,7 +80,8 @@ const BUILDER = "rules-builder";
 function readUrl(): ViewState {
   const params = new URLSearchParams(window.location.search);
   const accounts = params.has("accounts") ? (params.get("accounts") ?? "").split(",").filter(Boolean).map(decodeURIComponent) : null;
-  if (params.get("r") === BUILDER) return { reportId: BUILDER, ...presetView(REPORTS[0]!.defaultRange), path: [], accounts };
+  const q = params.get("q") || null;
+  if (params.get("r") === BUILDER) return { reportId: BUILDER, ...presetView(REPORTS[0]!.defaultRange), path: [], accounts, q };
   const report = findReport(params.get("r") ?? "") ?? REPORTS[0]!;
   const valid = (v: string | null) => (v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
   const range = params.get("range");
@@ -83,6 +95,7 @@ function readUrl(): ViewState {
     ...dates,
     path: (params.get("p") ?? "").split("/").filter(Boolean).map(decodeURIComponent),
     accounts,
+    q,
   };
 }
 
@@ -91,6 +104,7 @@ function writeUrl(v: ViewState, push: boolean) {
   const params = new URLSearchParams({ r: v.reportId, ...(builder ? {} : v.range ? { range: v.range } : { from: v.from, to: v.to }) });
   if (v.path.length) params.set("p", v.path.map(encodeURIComponent).join("/"));
   if (v.accounts) params.set("accounts", v.accounts.map(encodeURIComponent).join(","));
+  if (v.q?.trim()) params.set("q", v.q);
   const url = `${window.location.pathname}?${params}`;
   if (push) window.history.pushState(null, "", url);
   else window.history.replaceState(null, "", url);
@@ -165,7 +179,6 @@ export function App() {
   const [flash, setFlash] = useState<Set<number>>(new Set());
   const [showAllRows, setShowAllRows] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
-  const [search, setSearch] = useState<string | null>(null);
   /** After logging out: whether the server ended the session too (it may be out of reach). */
   const [loggedOut, setLoggedOut] = useState<{ serverEnded: boolean } | null>(null);
   const dark = useDarkMode();
@@ -308,8 +321,8 @@ export function App() {
   useEffect(() => {
     writeUrl(view, false);
     const onPop = () => {
-      // Back and forward move through reports, ranges and drill paths, not account filters.
-      const next = { ...readUrl(), accounts: currentView.current.accounts };
+      // Back and forward move through reports, ranges and drill paths, not the accounts or the search.
+      const next = { ...readUrl(), accounts: currentView.current.accounts, q: currentView.current.q };
       writeUrl(next, false);
       setView(next);
     };
@@ -348,12 +361,27 @@ export function App() {
     () => (reportSource && categories ? reportSource.map((t) => toReportTxn(t, categories.byId)) : null),
     [reportSource, categories],
   );
-  const { data, listTxns } = useMemo(() => {
-    if (!reportTxns) return { data: null, listTxns: [] };
-    const scoped = inScope(report, reportTxns, view);
-    const data = { ...runReport(report, scoped, view.path), projection: projection(report, reportTxns, view, asOf) };
-    return { data, listTxns: selection(report, scoped, view.path) };
-  }, [report, reportTxns, view, asOf]);
+  // The search: every transaction it matches, of all time (the projection looks back a year),
+  // which is then the reports' input. Typing stays snappy: it catches up a frame behind.
+  const filterQuery = useDeferredValue(view.q ?? "");
+  const terms = useMemo(() => parseQuery(filterQuery), [filterQuery]);
+  const filtering = terms.length > 0;
+  const filterIndex = useMemo(
+    () => (filtering && reportTxns && categories ? new TxnSearch(reportTxns, categories) : null),
+    [filtering, reportTxns, categories],
+  );
+  const matched = useMemo(() => (filterIndex ? (filterIndex.filter(terms) as ReportTxn[]) : null), [filterIndex, terms]);
+  const source = matched ?? reportTxns;
+  const hiddenMatches = useCallback((t: TxnDto, visible: string[]) => filterIndex?.hiddenMatches(t, terms, visible) ?? [], [filterIndex, terms]);
+
+  const { data, listTxns, selected } = useMemo(() => {
+    if (!reportTxns || !source) return { data: null, listTxns: [], selected: 0 };
+    const all = inScope(report, reportTxns, view);
+    const scoped = matched ? inScope(report, matched, view) : all;
+    const data = { ...runReport(report, scoped, view.path, all), projection: projection(report, source, view, asOf, matched !== null) };
+    const listTxns = selection(report, scoped, view.path);
+    return { data, listTxns, selected: matched ? selection(report, all, view.path).length : listTxns.length };
+  }, [report, reportTxns, source, matched, view, asOf]);
 
   useEffect(() => {
     if (!toast) return;
@@ -374,7 +402,7 @@ export function App() {
       const link = report.link?.(key, view);
       if (link) {
         // Same dates: keep the preset in the link.
-        navigate({ ...link, accounts: view.accounts, range: link.from === view.from && link.to === view.to ? view.range : null });
+        navigate({ ...link, accounts: view.accounts, q: view.q, range: link.from === view.from && link.to === view.to ? view.range : null });
         window.scrollTo({ top: 0 });
         return;
       }
@@ -475,8 +503,8 @@ export function App() {
   );
   /** The selection without its start date: what the marked charges did before the range. */
   const recurringHistory = useMemo(
-    () => (reportTxns && recurringByKey.size > 0 ? selection(report, inScope(report, reportTxns, { ...view, from: "0000-01-01" }), view.path) : []),
-    [report, reportTxns, recurringByKey, view],
+    () => (source && recurringByKey.size > 0 ? selection(report, inScope(report, source, { ...view, from: "0000-01-01" }), view.path) : []),
+    [report, source, recurringByKey, view],
   );
   const recurringItems = useMemo(
     () => recurringSpend(listTxns, recurringHistory, recurringByKey, view.from, view.to),
@@ -692,31 +720,57 @@ export function App() {
     setLoggedOut({ serverEnded });
   }, [receive]);
 
-  // The merchant's name in the sheet: that merchant's transactions within the current range
-  // and drill path, which stay as they are, chart and all.
-  const searchMerchant = useCallback((txn: TxnDto) => {
-    setOpenTxn(null);
-    setSearch(`"${txn.merchant}"`);
-  }, []);
+  /** The search's text, or null to clear it (and close its box). */
+  const setFilter = useCallback((q: string | null) => navigate({ ...currentView.current, q }, false), [navigate]);
 
-  // The top bar's height (safe area, navbar, tabs) as --topbar-h: the page starts under it, the
-  // transactions' header sticks right under it, and the page leaves room to scroll that header
-  // up to it.
-  const topbar = useRef<HTMLElement>(null);
-  useLayoutEffect(() => {
-    const node = topbar.current;
+  /** Searches for a quoted phrase (a merchant), and brings the chart into view. */
+  const filterTo = useCallback(
+    (phrase: string) => {
+      setFilter(`"${phrase}"`);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [setFilter],
+  );
+
+  // The merchant in the sheet: that merchant's chart and transactions, within the current
+  // range and drill path, which stay as they are.
+  const searchMerchant = useCallback(
+    (txn: TxnDto) => {
+      setOpenTxn(null);
+      filterTo(txn.merchant);
+    },
+    [filterTo],
+  );
+
+  // What sticks to the top, measured: the tabs (where they are on top, a phone's browser) as
+  // --tabs-h, and the filters (range, accounts, search) under them as --controls-h. The
+  // transactions' header sticks under both, and the page leaves room to scroll it up to them.
+  const tabsRef = useRef<HTMLElement>(null);
+  const controlsRef = useRef<HTMLDivElement>(null);
+  const measured = (ref: RefObject<HTMLElement | null>, prop: string) => () => {
+    const node = ref.current;
     if (!node) return;
-    const ro = new ResizeObserver(() => document.documentElement.style.setProperty("--topbar-h", `${node.getBoundingClientRect().height}px`));
+    const root = document.documentElement.style;
+    const ro = new ResizeObserver(() => root.setProperty(prop, `${node.getBoundingClientRect().height}px`));
     ro.observe(node);
-    return () => ro.disconnect();
-  }, [fatal, loggedOut]);
+    return () => {
+      ro.disconnect();
+      root.removeProperty(prop);
+    };
+  };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(measured(tabsRef, "--tabs-h"), [fatal, loggedOut]);
+  const onReports = !fatal && !loggedOut && view.reportId !== BUILDER;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useLayoutEffect(measured(controlsRef, "--controls-h"), [onReports]);
 
   // --- Rendering -------------------------------------------------------------------------
 
   if (loggedOut) {
     return (
       <main className="app">
-        <header className="topbar" ref={topbar}>
+        <div className="safe-top" aria-hidden="true" />
+        <header className="topbar">
           <div className="navbar">
             <h1 className="brand">
               <a href="/reports/">
@@ -752,6 +806,8 @@ export function App() {
   const rows = data ? (report.listRows ? report.listRows(data) : data.rows) : [];
   const total = data?.total ?? 0;
   const visibleRows = showAllRows ? rows : rows.slice(0, COLLAPSED_ROWS);
+  /** What the chart and the list are narrowed to, besides the search. */
+  const scope = `${data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} · ${formatRange(view.from, view.to)}`;
 
   return (
     <main className="app">
@@ -760,10 +816,12 @@ export function App() {
           <span>dev</span>
         </div>
       )}
-      <header className="topbar" ref={topbar}>
+      {/* The navbar scrolls away; this keeps the status bar's strip (an installed app's) opaque. */}
+      <div className="safe-top" aria-hidden="true" data-testid="safe-top" />
+      <header className="topbar">
         <div className="navbar">
           <h1 className="brand">
-            <a href={view.accounts ? `/reports/?${new URLSearchParams({ accounts: view.accounts.map(encodeURIComponent).join(",") })}` : "/reports/"}>
+            <a href={view.accounts || view.q?.trim() ? `/reports/?${new URLSearchParams({ ...(view.accounts ? { accounts: view.accounts.map(encodeURIComponent).join(",") } : {}), ...(view.q?.trim() ? { q: view.q } : {}) })}` : "/reports/"}>
               <span>
                 <b>Fin</b> reports
               </span>
@@ -814,7 +872,8 @@ export function App() {
             </button>
           )}
         </div>
-        <nav className="tabs" aria-label="Reports">
+      </header>
+      <nav className="tabs" aria-label="Reports" ref={tabsRef}>
           {REPORTS.map((r) => (
             <button
               key={r.id}
@@ -822,7 +881,7 @@ export function App() {
               className={`tab${!onBuilder && r.id === report.id ? " active" : ""}`}
               aria-current={!onBuilder && r.id === report.id ? "page" : undefined}
               onClick={() => {
-                navigate({ reportId: r.id, ...presetView(r.defaultRange), path: [], accounts: view.accounts });
+                navigate({ reportId: r.id, ...presetView(r.defaultRange), path: [], accounts: view.accounts, q: view.q });
                 window.scrollTo({ top: 0 });
               }}
               data-testid={`report-${r.id}`}
@@ -845,8 +904,7 @@ export function App() {
             <TabIcon id={BUILDER} />
             <span className="tab-label">Rules</span>
           </button>
-        </nav>
-      </header>
+      </nav>
 
       <div className="page">
       {onBuilder ? (
@@ -880,7 +938,29 @@ export function App() {
         </div>
       ) : (
       <>
-      <AccountFilter accounts={accounts} selected={view.accounts} onChange={(next) => navigate({ ...view, accounts: next }, false)}>
+      {/* The filters stick under the tabs: the range, the accounts, and the search. */}
+      <div className="controls" ref={controlsRef} data-testid="controls">
+      <AccountFilter
+        accounts={accounts}
+        selected={view.accounts}
+        onChange={(next) => navigate({ ...view, accounts: next }, false)}
+        after={
+          view.q !== null ? (
+            <SearchBox query={view.q} onChange={setFilter} />
+          ) : (
+            <button
+              type="button"
+              className="chip search-chip"
+              onClick={() => setFilter("")}
+              aria-label="Search the chart and transactions"
+              title="Search the chart and transactions"
+              data-testid="search-open"
+            >
+              <SearchIcon /> Search
+            </button>
+          )
+        }
+      >
       <div className="range-bar" role="group" aria-label="Date range">
         {report.ranges.map((p) => (
           <button
@@ -933,8 +1013,13 @@ export function App() {
         </div>
       )}
 
+      {view.q !== null && (
+        <SearchStatus applied={filterQuery} searching={filtering} matched={listTxns.length} total={selected} scope={data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} />
+      )}
+      </div>
+
       <div className="content">
-      <section className="card chart-card" aria-busy={!data}>
+      <section className={`card chart-card${filtering ? " searched" : ""}`} aria-busy={!data}>
         <div className="card-head">
           <nav className="crumbs" aria-label="Drill path" data-testid="breadcrumbs">
             {(data?.breadcrumbs ?? [{ key: null, label: report.rootLabel }]).map((b, i, all) => {
@@ -960,6 +1045,23 @@ export function App() {
 
         {option && data && data.rows.length > 0 ? (
           <Chart option={option} height={280} onSelect={onSelect} label={`${report.title}: ${data.breadcrumbs.map((b) => b.label).join(" › ")}`} />
+        ) : data && filtering ? (
+          // The search leaves this level empty: the path stays, and these are the ways out.
+          <div className="chart-empty search-empty" data-testid="search-empty">
+            <p>
+              Nothing matches “{filterQuery.trim()}” in {data.breadcrumbs.at(-1)?.label ?? report.rootLabel}.
+            </p>
+            <div className="search-empty-actions">
+              {view.path.length > 0 && (
+                <button type="button" className="btn-quiet" onClick={() => navigate({ ...view, path: [] })} data-testid="search-empty-root">
+                  Look in {report.rootLabel}
+                </button>
+              )}
+              <button type="button" className="btn-quiet" onClick={() => setFilter(null)} data-testid="search-empty-clear">
+                Clear search
+              </button>
+            </div>
+          </div>
         ) : (
           <div className="chart-empty">{data ? "Nothing spent in this range." : "Loading…"}</div>
         )}
@@ -976,10 +1078,11 @@ export function App() {
                       className={`ranked-row${selectedKey === r.key ? " selected" : ""}`}
                       onClick={() => onSelect(r.key)}
                       data-key={r.key}
+                      data-value={r.value}
                       data-testid="ranked-row"
                     >
                       <span className="swatch" style={{ background: data && report.rowColor ? report.rowColor(data, r, i, theme) : theme.colorFor(i) }} aria-hidden="true" />
-                      <span className="ranked-label">{report.rowLabel ? report.rowLabel(r) : r.label}</span>
+                      <span className="ranked-label"><Hl text={report.rowLabel ? report.rowLabel(r) : r.label} terms={terms} /></span>
                       <span className="ranked-value">{formatMoneyShort(r.value)}</span>
                       <span className="ranked-share">{share}%</span>
                       {data?.canDrill && <span className="chev" aria-hidden="true">›</span>}
@@ -1000,13 +1103,10 @@ export function App() {
       <RecurringCard
         items={recurringItems}
         spent={total}
-        scope={`${data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} · ${formatRange(view.from, view.to)}`}
+        scope={scope}
         checks={recurringTab.checks}
         today={asOf}
-        onPick={(i) => {
-          setSearch(`"${i.label}"`);
-          document.querySelector(".txns-area")?.scrollIntoView({ behavior: "smooth" });
-        }}
+        onPick={(i) => filterTo(i.label)}
         onAnswer={(check, answer) => answer !== "other" && answerCheck(check, answer)}
         onAdd={() => setRecurringOpen({ kind: "add" })}
       />
@@ -1014,15 +1114,16 @@ export function App() {
       {categories && (
         <TxnList
           recurring={recurringByKey}
-          // A new selection starts the list again from its first page.
-          key={JSON.stringify([report.id, view.from, view.to, view.accounts, view.path])}
+          // A new selection, or search, starts the list again from its first page.
+          key={JSON.stringify([report.id, view.from, view.to, view.accounts, view.path, terms])}
           items={listTxns}
+          total={selected}
           loading={!data}
           categories={categories}
           flash={flash}
-          search={search}
-          scope={`${data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} · ${formatRange(view.from, view.to)}`}
-          onSearch={setSearch}
+          terms={terms}
+          query={filterQuery}
+          hiddenMatches={hiddenMatches}
           onOpen={setOpenTxn}
         />
       )}

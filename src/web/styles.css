@@ -136,8 +136,12 @@ a {
 /* One column up to tablets in portrait, two from 1000px; the tabs line up with it. */
 :root {
   --page-max: 960px;
-  /* Measured by the app; this is the usual navbar and tabs, without a safe area. */
-  --topbar-h: 93px;
+  /* What stays at the top of the screen as the page scrolls (the navbar scrolls away): the
+     status bar's strip, and on a phone in the browser, the tabs (measured by the app). The
+     filters stick under it, and the transactions' header under them (--controls-h, measured). */
+  --tabs-h: 0px;
+  --controls-h: 0px;
+  --sticky-top: calc(env(safe-area-inset-top) + var(--tabs-h));
   /* The sticky headers sit above everything else on the page (the chart's tooltip too); only
      the sheet and the toast, which float over the whole page, go higher. */
   --z-topbar: 10;
@@ -150,24 +154,25 @@ a {
 
 /* --- Top bar: navbar, links to other apps, report tabs --------------------------------- */
 
-/* Fixed, not sticky, and opaque. Since iOS 26 an installed app gets a blur over its top edge,
-   reaching onto the navbar; WebKit leaves it off when an opaque position: fixed box runs
-   across the top (a sticky one does not count). And pulled past the top, iOS moves a sticky
-   bar down with the page and shows the gray behind it; a fixed one stays put. The page is
-   padded by its height (--topbar-h). With the iOS keyboard up, the top bar and the sticky headers scroll off
-   with the page. Moving them down to the visible part from visualViewport's scroll events
-   always lands a frame late, and jitters. */
-.topbar {
+/* The navbar is the top of the page, and scrolls away with it: the tabs and the filters are
+   what stay. Over the status bar of an installed app, an opaque strip, fixed: since iOS 26 an
+   installed app gets a blur over its top edge, and WebKit leaves it off when an opaque
+   position: fixed box runs across the top (a sticky one does not count). In a browser it has
+   no height. With the iOS keyboard up, the sticky headers scroll off with the page. Moving
+   them down to the visible part from visualViewport's scroll events always lands a frame
+   late, and jitters. */
+.safe-top {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
+  height: env(safe-area-inset-top);
   z-index: var(--z-topbar);
   background: var(--navbar);
-  box-shadow: var(--shadow);
 }
-.app:has(> .topbar) {
-  padding-top: var(--topbar-h);
+.topbar {
+  position: relative;
+  background: var(--navbar);
 }
 .navbar {
   display: flex;
@@ -384,11 +389,16 @@ a {
   --rail-w: 0px;
   --bottom-clear: env(safe-area-inset-bottom);
 }
+/* A phone in the browser: the tabs under the navbar, held at the top once it has scrolled away. */
 .tabs {
+  position: sticky;
+  top: env(safe-area-inset-top);
+  z-index: var(--z-topbar);
   display: flex;
   justify-content: center;
   background: var(--surface);
   border-bottom: 1px solid var(--border-soft);
+  box-shadow: var(--shadow);
   padding: 0 0.5rem;
 }
 .tab {
@@ -449,12 +459,15 @@ a {
    the page shows through, blurred, and the active tab sits in a lens of its own. */
 @media (max-width: 767px) {
   :root[data-standalone] {
+    /* The tabs are at the bottom: only the status bar's strip is at the top. */
+    --sticky-top: env(safe-area-inset-top);
     --tabbar-h: 62px;
     --tabbar-bottom: max(0.75rem, calc(env(safe-area-inset-bottom) - 0.5rem));
     --bottom-clear: calc(var(--tabbar-bottom) + var(--tabbar-h));
   }
   :root[data-standalone] .tabs {
     position: fixed;
+    top: auto;
     left: 0;
     right: 0;
     bottom: var(--tabbar-bottom);
@@ -499,20 +512,42 @@ a {
   }
 }
 
-/* A tablet or wider: a rail down the left, under the navbar, the full width of it a tab. */
+/* A tablet or wider: a rail down the left, under the navbar, the full width of it a tab. The
+   navbar spans the top and scrolls away; the rail, a column of its own, then holds the whole
+   height of the screen. */
 @media (min-width: 768px) {
   :root {
     --rail-w: calc(80px + env(safe-area-inset-left));
+    --sticky-top: env(safe-area-inset-top);
   }
-  .app:has(> .topbar .tabs) {
-    padding-left: var(--rail-w);
+  .app:has(> .tabs) {
+    display: grid;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+  }
+  .app > .topbar {
+    grid-column: 1 / -1;
+  }
+  .app > .page {
+    grid-column: 2;
+    width: 100%;
+  }
+  /* The room at the bottom inside the page's column, so the rail reaches the bottom of the
+     screen even scrolled to the end. */
+  .app:has(> .tabs) {
+    padding-bottom: 0;
+  }
+  .app:has(> .tabs) > .page {
+    padding-bottom: calc(2rem + var(--bottom-clear));
   }
   .tabs {
-    position: fixed;
-    top: var(--topbar-h);
-    bottom: 0;
-    left: 0;
+    grid-column: 1;
+    grid-row: 2;
+    align-self: start;
+    top: env(safe-area-inset-top);
+    height: calc(100vh - env(safe-area-inset-top));
     width: var(--rail-w);
+    box-shadow: none;
     flex-direction: column;
     justify-content: flex-start;
     gap: 2px;
@@ -832,7 +867,7 @@ a {
    search leaves: the header holds still while the list shrinks under it. */
 .txns-area {
   margin: 1rem 0.75rem 0;
-  min-height: calc(100vh - var(--topbar-h) - 2rem - var(--bottom-clear));
+  min-height: calc(100vh - var(--sticky-top) - var(--controls-h) - 2rem - var(--bottom-clear));
   /* No scroll anchoring on the rows: when a search drops the row Chrome anchored to, it can
      throw the page back to the top instead of letting it settle with the header up top. */
   overflow-anchor: none;
@@ -845,7 +880,7 @@ a {
 /* The title or the search bar sticks under the top bar once the list scrolls past it. */
 .txns-head {
   position: sticky;
-  top: var(--topbar-h);
+  top: calc(var(--sticky-top) + var(--controls-h));
   z-index: var(--z-sticky-head);
   background: var(--surface);
 }
@@ -882,7 +917,115 @@ a {
   white-space: nowrap;
 }
 
-/* --- Transaction search: an icon that opens into a bar, in place ----------------------- */
+/* --- The filters, held under the tabs: range, accounts, and the search ------------------- */
+
+.controls {
+  position: sticky;
+  top: var(--sticky-top);
+  z-index: var(--z-sticky-head);
+  background: var(--bg);
+  padding-bottom: 0.4rem;
+}
+.search-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+/* The Search button opens into the box, in its place, taking the rest of the line. */
+.search-box {
+  flex: 1 1 13rem;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  padding: 0 0 0 0.6rem;
+  animation: grow 0.15s ease-out;
+  transform-origin: left center;
+}
+.search-box:focus-within {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.search-icon {
+  display: grid;
+  color: var(--accent);
+}
+.search-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  /* 16px keeps iOS from zooming in on focus. */
+  font-size: max(1rem, 16px);
+  padding: 0.3rem 0.35rem;
+  border: 0;
+  background: none;
+  color: var(--text);
+}
+.search-input:focus {
+  outline: none;
+}
+.search-input::-webkit-search-cancel-button {
+  display: none;
+}
+/* Clearing is the box's one button: a big target. */
+.search-clear {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  align-self: stretch;
+  border: 0;
+  border-radius: 0 var(--radius) var(--radius) 0;
+  background: none;
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--text);
+  opacity: 0.45;
+  cursor: pointer;
+}
+.search-clear:hover {
+  opacity: 0.75;
+  background: var(--hover);
+}
+.search-status {
+  margin: 0;
+  padding: 0.35rem 0.75rem 0;
+  font-size: 0.8rem;
+  color: var(--text-3);
+}
+.search-status strong,
+.search-scope {
+  color: var(--text-2);
+  font-weight: 700;
+}
+/* The chart says it is narrowed too: its top edge in dashes. */
+.chart-card.searched {
+  border-top-style: dashed;
+}
+.search-empty {
+  align-content: center;
+  gap: 0.25rem;
+  text-align: center;
+  padding: 0 1rem;
+}
+.search-empty p {
+  margin: 0;
+}
+.search-empty-actions {
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+/* Scrolled to, the chart and the list land under what sticks. */
+.chart-card,
+.txns-area {
+  scroll-margin-top: calc(var(--sticky-top) + var(--controls-h));
+}
+
+/* --- The rules tab's search: an icon that opens into a bar, in place ----------------------- */
 
 .txn-search-open {
   flex: none;
@@ -901,9 +1044,6 @@ a {
 .txn-search-open:focus-visible {
   background: var(--hover);
   color: var(--accent);
-}
-.txns.searching .txns-head {
-  border-bottom: 1px solid var(--border-soft);
 }
 .txn-search {
   display: flex;
@@ -974,6 +1114,7 @@ a {
   font-weight: 700;
 }
 .txn-list mark,
+.ranked mark,
 .builder-list mark {
   background: #fde68a;
   color: inherit;
@@ -982,6 +1123,7 @@ a {
 }
 @media (prefers-color-scheme: dark) {
   .txn-list mark,
+  .ranked mark,
   .builder-list mark {
     background: #7a5d12;
     box-shadow: 0 0 0 1px #7a5d12;
@@ -1552,9 +1694,9 @@ a {
   }
   .content .chart-card {
     position: sticky;
-    top: calc(var(--topbar-h) + 0.75rem);
+    top: calc(var(--sticky-top) + var(--controls-h) + 0.75rem);
     margin: 0.75rem 0 0;
-    max-height: calc(100vh - var(--topbar-h) - 1.5rem);
+    max-height: calc(100vh - var(--sticky-top) - var(--controls-h) - 1.5rem);
     overflow-y: auto;
   }
   .content .txns-area {
@@ -1689,7 +1831,7 @@ a {
    the page scrolls under them. */
 .rules-filters {
   position: sticky;
-  top: var(--topbar-h);
+  top: var(--sticky-top);
   z-index: 5;
   display: flex;
   align-items: center;
