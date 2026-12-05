@@ -56,6 +56,14 @@ describe("API (sample backend, dev auth bypass)", async () => {
     return selection(report, inScope(report, await allTxns(), { ...RANGE, path: [], ...ctx }), ctx.path ?? []);
   };
 
+  it("answers where a transaction happened only for a transaction, and not with the geocoder off", async () => {
+    const { rows } = await db.query<{ id: number }>("SELECT id FROM txn WHERE latitude IS NOT NULL LIMIT 1");
+    expect(rows[0]).toBeDefined();
+    expect(await get(`/reports/api/transactions/${rows[0]!.id}/place`)).toEqual({ label: null });
+    const missing = await app.inject({ method: "GET", url: "/reports/api/transactions/999999999/place", headers: { host: "localhost" } });
+    expect(missing.statusCode).toBe(404);
+  });
+
   it("serves health without a host check", async () => {
     const res = await app.inject({ method: "GET", url: "/reports/-/healthz", headers: { host: "10.42.0.7:8080" } });
     expect(res.statusCode).toBe(200);

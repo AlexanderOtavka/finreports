@@ -49,6 +49,11 @@ export interface Config {
     fullIntervalMs: number;
     enabled: boolean;
   };
+  /**
+   * Where purchases happened, in words: a Nominatim server for reverse geocoding (null: off,
+   * the sheet links the map instead), and the User-Agent its usage policy asks for.
+   */
+  geocoder: { url: string | null; userAgent: string };
   /** Links to other apps, shown in the top bar. */
   navLinks: NavLink[];
   webRoot: string | undefined;
@@ -116,6 +121,25 @@ function navLinks(env: Env): NavLink[] {
   });
 }
 
+/**
+ * `GEOCODER_URL`: OpenStreetMap's Nominatim by default with the real ledger; off by default
+ * with the sample one (tests and smoke runs stay off the network); `off` turns it off.
+ */
+function geocoder(env: Env, backend: string): Config["geocoder"] {
+  const raw = env.GEOCODER_URL?.trim();
+  const url = raw === undefined || raw === "" ? (backend === "firefly" ? "https://nominatim.openstreetmap.org" : null) : raw === "off" ? null : raw;
+  if (url !== null) {
+    let ok = false;
+    try {
+      ok = ["http:", "https:"].includes(new URL(url).protocol);
+    } catch {
+      // not a URL
+    }
+    if (!ok) throw new Error(`GEOCODER_URL must be an http(s) URL or "off", got ${url}`);
+  }
+  return { url, userAgent: env.GEOCODER_USER_AGENT?.trim() || "finreports (self-hosted personal finance reports)" };
+}
+
 export function loadConfig(env: Env = process.env): Config {
   const backend = env.BACKEND ?? "firefly";
   if (backend !== "firefly" && backend !== "sample") {
@@ -179,6 +203,7 @@ export function loadConfig(env: Env = process.env): Config {
       fullIntervalMs: int(env, "FULL_SYNC_INTERVAL_HOURS", 24) * 3_600_000,
       enabled: env.SYNC_ENABLED !== "false",
     },
+    geocoder: geocoder(env, backend),
     navLinks: navLinks(env),
     webRoot: env.WEB_ROOT || undefined,
     logLevel: env.LOG_LEVEL ?? "info",

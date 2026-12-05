@@ -18,6 +18,7 @@ import { appRoot, inTransaction, type Db } from "./db.js";
 import { exportJsonl } from "./decisions.js";
 import { HttpError } from "./errors.js";
 import { backfillCandidates, deleteRule, listRules, parseDefinition, ruleTransactions, saveRule } from "./rules.js";
+import { PlaceLookup } from "./places.js";
 import type { SyncService } from "./sync.js";
 import { toDto, type TxnRow } from "./txns.js";
 
@@ -63,9 +64,13 @@ export interface AppDeps {
   db: Db;
   adapter: BackendAdapter;
   sync: SyncService;
+  /** Street-and-city labels for locations; by default from `config.geocoder`, if it is on. */
+  places?: PlaceLookup | null;
 }
 
-export async function buildApp({ config, db, adapter, sync }: AppDeps): Promise<FastifyInstance> {
+export async function buildApp({ config, db, adapter, sync, places: given }: AppDeps): Promise<FastifyInstance> {
+  const places =
+    given !== undefined ? given : config.geocoder.url ? new PlaceLookup(db, { url: config.geocoder.url, userAgent: config.geocoder.userAgent }) : null;
   const app = Fastify({
     logger: { level: config.logLevel, redact: ["req.headers.cookie", "req.headers.authorization", "req.headers['x-csrf-token']"] },
     trustProxy: false,
@@ -162,6 +167,25 @@ export async function buildApp({ config, db, adapter, sync }: AppDeps): Promise<
   app.get<{ Params: { id: string } }>(`${BASE}/api/transactions/:id/suggestions`, async (req) =>
     suggestions(db, Number(req.params.id) || 0),
   );
+
+  // Where it happened, in words ("Broadway, NYC"), for a transaction that has a location. By
+  // transaction, not by coordinates, so this is no geocoder for anyone who asks. Null when the
+  // geocoder is off, finds no address, or fails (the sheet then links the map).
+  app.get<{ Params: { id: string } }>(`${BASE}/api/transactions/:id/place`, async (req) => {
+    const { rows } = await db.query<{ latitude: number | null; longitude: number | null }>(
+      "SELECT latitude, longitude FROM txn WHERE id = $1 AND deleted_at IS NULL",
+      [Number(req.params.id) || 0],
+    );
+    const txn = rows[0];
+    if (!txn) throw new HttpError(404, "no such transaction");
+    if (!places || txn.latitude === null || txn.longitude === null) return { label: null };
+    try {
+      return { label: await places.label(txn.latitude, txn.longitude) };
+    } catch (err) {
+      req.log.warn({ err: (err as Error).message }, "place lookup failed");
+      return { label: null };
+    }
+  });
 
   app.post<{ Params: { id: string } }>(`${BASE}/api/transactions/:id/category`, async (req) => {
     const body = parse(recategorizeBody, req.body);

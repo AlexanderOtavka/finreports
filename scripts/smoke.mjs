@@ -455,11 +455,12 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     const taxisValueBefore = taxisBefore.rows.find((x) => x.key === "transportation.taxis-and-ride-shares").value;
     await shot("drill-taxis");
 
-    // 4. Tap an Uber Eats transaction: the sheet opens with suggestions and the tree.
+    // 4. Tap an Uber Eats transaction: the sheet opens on what it is; editing is a tap away.
     const eatsId = Number(await eats.getAttribute("data-txn-id"));
     await eats.click();
     await page.getByTestId("sheet").waitFor();
-    await page.getByTestId("suggestion").first().waitFor();
+    assert((await page.getByTestId("edit-merchant").innerText()).includes("Uber Eats"), "the sheet is titled with the merchant");
+    assert((await page.getByTestId("category-search").count()) === 0, "no category list until the category is tapped");
     // The merchant's name searches for it; next to it, a web search for who they are.
     const lookup = page.getByTestId("merchant-lookup");
     assert((await lookup.getAttribute("href")) === "https://duckduckgo.com/?q=Uber%20Eats", `look up links to DuckDuckGo (${await lookup.getAttribute("href")})`);
@@ -467,10 +468,14 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     assert((await page.getByTestId("txn-details").innerText()).includes("ubereats.com"), "the sheet shows the merchant's website");
     await shot("sheet");
 
-    // 5. Pick Restaurants via search, toggle "always", wait for the preview count.
+    // 5. Tap the category, pick Restaurants via search, apply it to the merchant, wait for the
+    //    preview count.
+    await page.getByTestId("edit-category").click();
+    await page.getByTestId("all-categories").waitFor();
+    await shot("sheet-categories");
     await page.getByTestId("category-search").fill("restaur");
-    await page.locator('[data-testid=sheet] .tree [data-category-id="food-and-drink.restaurant"]').click();
-    await page.getByTestId("always-toggle").check();
+    await page.locator('[data-testid=category-editor] [data-category-id="food-and-drink.restaurant"]').click();
+    await page.getByTestId("scope-merchant").click();
     await page.getByTestId("preview-count").waitFor();
     const previewCount = Number(await page.getByTestId("preview-count").innerText());
     assert(previewCount > 10, `preview count is meaningful (${previewCount})`);
@@ -576,8 +581,8 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await shot("merchant");
 
     // 10b. Back to all the restaurants (tap the selected merchant again), and open a transaction
-    //      from one of them: Plaid's website and location for the merchant. Tap the merchant's
-    //      name: the sheet closes and the list below the chart searches for that merchant. The
+    //      from one of them: Plaid's website and location for the merchant. Tap "Filter to
+    //      merchant": the sheet closes and the list below the chart searches for that merchant. The
     //      chart, its drill path and the range stay as they were.
     await top.click();
     await page.waitForFunction(() => !document.querySelector("[data-testid=ranked-row].selected"));
@@ -592,9 +597,9 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     const restaurantsTotal = Number((await page.locator(".section-title .muted").innerText()).replace(/\D/g, ""));
     await other.click();
     await page.getByTestId("sheet").waitFor();
-    const otherName = await page.getByTestId("merchant-search").innerText();
+    const otherName = (await page.getByTestId("edit-merchant").innerText()).trim();
     const details = await page.getByTestId("txn-details").innerText();
-    assert(details.includes("Website") && details.includes("Location"), `the sheet shows the website and location (${details})`);
+    assert(details.includes("Website") && details.includes("Place"), `the sheet shows the website and place (${details})`);
     assert((await page.getByTestId("txn-location").getAttribute("href")).startsWith("https://www.openstreetmap.org/?mlat="), "location links to a map");
     await shot("sheet-details");
     await page.getByTestId("merchant-search").click();
@@ -803,8 +808,9 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     const groceryRow = page.locator(`[data-testid=txn][data-txn-id="${grocery.id}"]`);
     await groceryRow.click();
     await page.getByTestId("sheet").waitFor();
+    await page.getByTestId("edit-category").click();
     await page.getByTestId("category-search").fill("restaur");
-    await page.locator('[data-testid=sheet] .tree [data-category-id="food-and-drink.restaurant"]').click();
+    await page.locator('[data-testid=category-editor] [data-category-id="food-and-drink.restaurant"]').click();
     await page.getByTestId("save").click();
     await page.getByTestId("sheet").waitFor({ state: "detached" });
     await groceryRow.filter({ hasText: "Restaurants" }).waitFor();
@@ -832,7 +838,7 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.emulateMedia({ colorScheme: "dark" });
     await shot("markers-dark");
     await page.locator('[data-testid=txn] [data-marker="gift"]').first().click();
-    await page.getByTestId("gift-note").waitFor();
+    assert(await page.getByTestId("gift-toggle").isChecked(), "the gift's sheet has the gift switch on");
     await shot("gift-txn-dark");
     await page.keyboard.press("Escape");
     await page.getByTestId("sheet").waitFor({ state: "detached" });

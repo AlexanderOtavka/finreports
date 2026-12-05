@@ -29,9 +29,19 @@ compare the amount, in or out alike, so `coffee >5` is the coffees over $5. Matc
 the list does not show (a note, a tag) brings that field up under the row. Search keeps the
 chart's range and drill path (it says which, under the bar). The list's header adds up what it lists, all
 of it or the matches: the net, then money in − money out when there is some of each, so a
-search for a card shows its refunds next to its charges. In a transaction, the merchant's
-name searches the list for that merchant, in place, and "Look up" searches the web for it (DuckDuckGo), for the merchants nobody recognizes. Plaid's
-website and location for the merchant, and the ledger's notes and tags, are shown there too.
+search for a card shows its refunds next to its charges.
+
+A transaction opens a sheet that reads first and edits second: the merchant, the amount, the
+category as a pill in its chart color, and the date; then the account, the bank's statement,
+Plaid's website and place for the merchant (the street and the city, "Broadway, NYC", linked to
+the map), the ledger's notes and tags, and a switch to hide it as a gift. The merchant's name
+and the category pill are the edit buttons: the name turns into a text field in place, with
+the keyboard up and the merchants it looks like below; the pill opens the category's page, its
+suggestions first and every category after, narrowed as you type in its search. Once something changed, "Apply to" offers
+this one, every one from the merchant, or every one with the same statement (a rule, with how
+many past ones it would change), and the save button says what it does. "Filter to merchant"
+narrows the list to that merchant, in place, and "Look up" searches the web for it
+(DuckDuckGo), for the merchants nobody recognizes.
 
 The **Rules** tab fills in what imported history lacks. A bank's CSV statement, imported
 into the ledger, has only a raw description: no merchant and no category, so neither the
@@ -288,6 +298,7 @@ e.g. a mounted Kubernetes Secret).
 | `SESSION_IDLE_MINUTES`, `SESSION_ABSOLUTE_HOURS` | `30`, `8` | Session cookie `REPORTSSESSION`, `Path=/reports; Secure; HttpOnly; SameSite=Lax`. |
 | `SYNC_INTERVAL_SECONDS`, `FULL_SYNC_INTERVAL_HOURS`, `SYNC_ENABLED` | `300`, `24`, `true` | |
 | `NAV_LINKS` | none | Links to other apps in the top bar, as JSON: `[{"label": "Ledger", "url": "/"}, {"label": "Bank sync", "url": "https://bank-sync.example.com", "newTab": true}]`. A URL is `http(s)://…` or a path on this origin; `newTab` is optional. |
+| `GEOCODER_URL`, `GEOCODER_USER_AGENT` | `https://nominatim.openstreetmap.org` (`off` with `BACKEND=sample`), `finreports (self-hosted personal finance reports)` | Where a purchase happened, in words ("Broadway, NYC"), for transactions with a location: a [Nominatim](https://nominatim.org/) server, asked from the server at most once a second, once per spot (coordinates rounded to ~11 m), and kept in the `place` table. Only the coordinates are sent. `off` turns it off; the sheet then links the map. OpenStreetMap's server asks for a User-Agent that identifies the app ([usage policy](https://operations.osmfoundation.org/policies/nominatim/)). |
 | `SAMPLE_SEED`, `SAMPLE_END_DATE` | `235`, today | The sample dataset. |
 | `DEV_AUTH_BYPASS` | unset | See below. |
 | `LOG_LEVEL` | `info` | |
