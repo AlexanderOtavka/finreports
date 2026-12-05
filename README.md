@@ -20,17 +20,26 @@ set the pace for the rest of the month. Its ranges are whole months (3M instead 
 one to recategorize it, or to "always categorize" that merchant: a rule, previewed against
 past transactions and optionally applied to them.
 
-The magnifier above the transactions searches them, right in the browser: every word has to
+**Search** (the button next to the ranges and accounts, which opens into a box in its place)
+narrows the chart and the transactions together, right in the browser: every word has to
 match some field (merchant, date as `2026-09-14`, `9/14`, `Sep 14` or `Monday`, category,
 amount, the bank's raw description, account, notes, tags, website), so `trader sep` is
 Trader Joe's in September. `"Quoted words"` stay together, and a number is a whole number
 (`20` is the 20th or $20, not 2025). `>$20`, `<=5`, `=96.40`, `!=20` (or `≥`, `≤`, `≠`)
-compare the amount, in or out alike, so `coffee >5` is the coffees over $5. Matches are highlighted; a word found only in a field
-the list does not show (a note, a tag) brings that field up under the row. Search keeps the
-chart's range and drill path (it says which, under the bar). The list's header adds up what it lists, all
+compare the amount, in or out alike, so `coffee >5` is the coffees over $5. The donut or the
+bars, the ranked rows, the recurring charges and the list are then all of the matches, within
+the range, the accounts and the drill path, which a search keeps (it says which), and
+which still drill. Where a search leaves the drill level empty, the chart says so and offers
+the top level or no search; the path is not changed under you. The monthly report projects
+this month from the matches only, and only when they come up in at least 3 of the months
+before, so `blue bottle` projects and `trader sep` does not. The search stays at the top with
+the other filters as the page scrolls, says how many of the selection's transactions match, and its × clears
+it in one tap. It is in the URL (`q=`) and, like the account filter, sticks through report
+tabs, ranges, drills and the back button. Matches are highlighted; a word found only in a field
+the list does not show (a note, a tag) brings that field up under the row. The list's header adds up what it lists, all
 of it or the matches: the net, then money in − money out when there is some of each, so a
 search for a card shows its refunds next to its charges. In a transaction, the merchant's
-name searches the list for that merchant, in place, and "Look up" searches the web for it (DuckDuckGo), for the merchants nobody recognizes. Plaid's
+name narrows to that merchant, chart and list, in place, and "Look up" searches the web for it (DuckDuckGo), for the merchants nobody recognizes. Plaid's
 website and location for the merchant, and the ledger's notes and tags, are shown there too.
 
 The **Rules** tab fills in what imported history lacks. A bank's CSV statement, imported
@@ -50,8 +59,9 @@ range), to see one credit card's spending or leave one out. The choice is kept i
 (`accounts=…`) and sticks through report tabs, ranges, drill-downs and the back button; only
 loading a URL without it shows all accounts again.
 
-The tabs (Categories, Monthly, Rules) are an icon over a short name. On a phone they sit
-under the top bar in the browser, where Safari's address bar already floats at the bottom,
+The blue navbar is the top of the page and scrolls away with it; the tabs and the filters
+(range, accounts, search) stay at the top of the screen. The tabs (Categories, Monthly, Rules) are an icon over a short name. On a phone they sit
+under the navbar in the browser, where Safari's address bar already floats at the bottom,
 and float at the bottom of the screen in frosted glass once the app is added to the Home
 Screen. From 768px wide (an iPad) they are a rail down the left side, and from 1200px a
 sidebar with the name beside its icon.
@@ -345,13 +355,15 @@ and drives Chromium (playwright-core) at a phone (390×844), a desktop (1280×90
 installed-app (393×852) viewport: load on the last 30 days → 90 days → Custom (the URL switches from `range=` to
 dates) → 1 year → reload offline (the same chart, from the service worker and the kept copy)
 and back online → a new build (the banner, and reload into it) → a session that is over
-(the same chart, and "Log in") → search the transactions (`trader`, then `trader <month>`, `trader >$100`, `> 20 <= 30`, then a word only
-in the notes) → tap the Transportation slice → tap the "Taxis and rideshare" slice → open an
+(the same chart, and "Log in") → scrolled, the navbar gone and the filters at the top → search (`trader`: the chart is only groceries, worth what the list adds up to; kept through a reload, a
+report tab and back; then `trader <month>`, `trader >$100`, `> 20 <= 30`, a word only
+in the notes, and × for the whole chart again) → tap the Transportation slice → tap the "Taxis and rideshare" slice → open an
 Uber Eats order Plaid filed as a ride → pick Restaurants → "Always categorize" → preview count
 → save → the slice shrinks and the list updates → back up the breadcrumb → check the
 exported `decision_event` rows and their snapshot → the monthly report → a month → a
 merchant → its transaction's website, location and "Look up" → tap the merchant's name: the
-list searches for it, with the drill path and range kept, then a year of it → dark mode → only some accounts
+chart and the list are only that merchant, with the drill path and range kept → a search with
+nothing in the level (it says so) → "Look in All spending" → the merchant across all spending → dark mode → only some accounts
 (kept through tabs, ranges, links and the back button) → the Rules tab: the counts, the
 Trader Joe's statements' group and its match, its proposed rule, saved (the group is gone,
 the count drops), and a group with nothing to copy from → log out (the copy on the device
