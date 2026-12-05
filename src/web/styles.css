@@ -1503,8 +1503,11 @@ a {
   align-items: flex-start;
   cursor: pointer;
 }
+/* Centered on the label's first line: the box's margin is half of what a line has to spare. */
 .check-row input {
-  margin-top: 0.2rem;
+  flex: none;
+  font: inherit;
+  margin: calc((1lh - 1.05rem) / 2) 0 0;
   width: 1.05rem;
   height: 1.05rem;
   accent-color: var(--accent);
@@ -2270,4 +2273,509 @@ a {
 .rec-row-value {
   flex: none;
   font-size: 0.8rem;
+}
+
+/* --- Transaction sheet (TxnSheet.tsx): read first, edit second ---------------------------- */
+
+.ts-icon {
+  flex: none;
+  display: block;
+}
+/*
+ * A control's label, centered on its capitals: the line box trimmed to the cap height above and
+ * the baseline below, so flex centering puts the letters, not the font's ascent and descent, in
+ * the middle (Helvetica Neue, the phone's font, sits its letters low in the line box).
+ */
+@supports (text-box: trim-both cap alphabetic) {
+  .ts-text {
+    text-box: trim-both cap alphabetic;
+  }
+}
+/* Not clipped: the trimmed box ends at the baseline, and clipping would cut the descenders. */
+.ts-text {
+  display: block;
+  min-width: 0;
+  white-space: nowrap;
+}
+.ts-body {
+  padding: 0.25rem 1rem 1rem;
+}
+.ts-dot {
+  flex: none;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
+  background: var(--label-default);
+}
+.ts-label {
+  display: flex;
+  align-items: baseline;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin: 1rem 0 0.35rem;
+}
+.ts-label-note {
+  margin-left: 0.3rem;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+/* The title: merchant (rename), amount, close; the category pill; the date. */
+.ts-title {
+  padding: 0.35rem 1rem 0.9rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+.ts-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+.ts-title-merchant {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  background: none;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+.ts-title-merchant h2,
+h2.ts-title-merchant {
+  margin: 0;
+  min-width: 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-decoration: underline dotted var(--text-3);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.28em;
+  /* Room for the underline inside the clipped box. */
+  padding-bottom: 0.3em;
+}
+h2.ts-title-merchant {
+  text-decoration: none;
+}
+.ts-pencil {
+  color: var(--text-3);
+}
+.ts-title-merchant:hover .ts-pencil,
+.ts-title-merchant.changed,
+.ts-title-merchant.changed .ts-pencil {
+  color: var(--accent);
+}
+.ts-amount {
+  flex: none;
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ts-amount.outflow {
+  color: var(--text);
+}
+.ts-close {
+  flex: none;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  margin-right: -0.4rem;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  padding: 0;
+  color: var(--text-3);
+  cursor: pointer;
+}
+.ts-close:hover {
+  background: var(--hover);
+}
+.ts-title-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.55rem;
+}
+.ts-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  max-width: 100%;
+  height: 2.1rem;
+  padding: 0 0.6rem 0 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+}
+.ts-pill:hover {
+  border-color: var(--accent);
+}
+.ts-pill-name {
+  font-weight: 600;
+}
+.ts-pill-parent {
+  margin-left: 0.15rem;
+  font-size: 0.82rem;
+  color: var(--text-3);
+}
+.ts-pill.changed {
+  border-color: var(--accent);
+}
+.ts-pill.changed .ts-pill-name {
+  color: var(--accent);
+}
+.ts-chevron {
+  color: var(--text-3);
+}
+.ts-undo {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 2.1rem;
+  border: 0;
+  background: none;
+  padding: 0 0.3rem;
+  font: inherit;
+  font-size: 0.88rem;
+  color: var(--link);
+  cursor: pointer;
+}
+.ts-title-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.45rem;
+  margin: 0.55rem 0 0;
+  font-size: 0.88rem;
+  color: var(--text-3);
+}
+
+/* The details: one label column, one value column, the gift switch included. */
+.ts-details {
+  margin: 0.2rem 0 0;
+}
+.ts-detail {
+  display: grid;
+  grid-template-columns: 5.5rem 1fr;
+  align-items: baseline;
+  gap: 0.75rem;
+  padding: 0.65rem 0;
+  font-size: 0.9rem;
+  border-top: 1px solid var(--border-soft);
+}
+.ts-detail:first-child {
+  border-top: 0;
+}
+.ts-detail dt {
+  color: var(--text-3);
+}
+.ts-detail dt label {
+  cursor: pointer;
+}
+.ts-detail dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ts-detail dd.mono {
+  font-family: Menlo, Monaco, Consolas, "Courier New", monospace;
+  font-size: 0.78rem;
+}
+.ts-gift {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.ts-actions {
+  display: flex;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.ts-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: 2rem;
+  padding: 0 0.8rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--text-2);
+  cursor: pointer;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.ts-action .ts-icon {
+  color: var(--text-3);
+}
+.ts-action:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+  text-decoration: none;
+}
+
+/* An editor's page: back, title; then its lists. */
+.ts-page-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.6rem;
+  margin: 0 0.6rem;
+}
+.ts-back {
+  position: absolute;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  height: 2.2rem;
+  padding: 0 0.4rem 0 0.1rem;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--link);
+  cursor: pointer;
+}
+.ts-page-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+.ts-page {
+  padding-bottom: 0.5rem;
+}
+.ts-input.search {
+  margin: 0.6rem 0 0.3rem;
+  border-radius: 8px;
+}
+.ts-list {
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.ts-list-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  min-height: 2.9rem;
+  padding: 0 0.9rem;
+  border: 0;
+  border-top: 1px solid var(--border-soft);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  cursor: pointer;
+}
+.ts-list > .ts-list-row:first-child,
+.ts-list > .ts-list-group:first-child > .ts-list-row:first-child {
+  border-top: 0;
+}
+.ts-list-group + .ts-list-group {
+  border-top: 1px solid var(--border);
+}
+.ts-list-row.sub {
+  /* Under its parent's name, past the dot. */
+  padding-left: calc(0.9rem + 0.6rem + 0.55rem);
+}
+.ts-list-row:hover {
+  background: var(--hover);
+}
+.ts-list-row.selected {
+  color: var(--accent);
+  font-weight: 600;
+}
+.ts-list-text {
+  flex: 1;
+}
+.ts-list-parent {
+  margin-left: 0.25rem;
+  font-size: 0.82rem;
+  font-weight: 400;
+  color: var(--text-3);
+}
+.ts-list-end {
+  margin-left: auto;
+}
+.ts-check {
+  color: var(--accent);
+}
+.ts-page .browse-all {
+  display: flex;
+  align-items: center;
+  height: 2.6rem;
+  margin-top: 0.4rem;
+  padding: 0 0.1rem;
+}
+
+/* The rule, once something changed, above the save button. */
+.ts-footer {
+  gap: 0.65rem;
+}
+.ts-scope {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.ts-scope-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.ts-scope-label {
+  flex: none;
+  font-size: 0.85rem;
+  color: var(--text-3);
+}
+.ts-segmented {
+  flex: 1;
+  display: flex;
+  padding: 2px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
+}
+.ts-segmented button {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 1.9rem;
+  padding: 0 0.3rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--text-2);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ts-segmented button.selected {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+}
+@media (prefers-color-scheme: dark) {
+  .ts-segmented button.selected {
+    background: var(--border);
+  }
+}
+.ts-scope-text {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-2);
+}
+.ts-scope-text code {
+  font-size: 0.78rem;
+}
+.ts-preview {
+  font-size: 0.88rem;
+}
+.ts-primary.btn-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 2.9rem;
+  padding: 0 1rem;
+  border-radius: 10px;
+  font: inherit;
+  font-weight: 600;
+}
+.ts-place {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.ts-attribution {
+  flex: none;
+  font-size: 0.7rem;
+  color: var(--text-3);
+}
+
+/* The merchant's name as a text field, in the title's place and size. */
+.ts-title-edit {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 600;
+  line-height: 1.25;
+}
+.ts-title-input {
+  display: block;
+  width: 100%;
+  margin: 0;
+  /* The title's box: its text, then room for the underline (here a solid accent line). */
+  padding: 0 0 calc(0.3em - 2px);
+  border: 0;
+  border-bottom: 2px solid var(--accent);
+  border-radius: 0;
+  background: none;
+  font: inherit;
+  color: var(--text);
+  outline: none;
+}
+.ts-naming {
+  margin-top: 0.35rem;
+}
+.ts-naming-hint {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--text-3);
+}
+.ts-naming .ts-label {
+  margin-top: 0.7rem;
+}
+
+/* A dialog on a wide screen: no handle above the title, and room at the sides. */
+@media (min-width: 720px) {
+  .ts-sheet .ts-title {
+    padding: 1.1rem 1.5rem 1rem;
+  }
+  .ts-sheet .ts-page-head {
+    margin: 0.5rem 1.1rem 0;
+  }
+  .ts-sheet .ts-body {
+    padding: 0.25rem 1.5rem 1.1rem;
+  }
+  .ts-sheet .ts-footer {
+    padding: 0.9rem 1.5rem 1.25rem;
+  }
+}
+@media (min-width: 720px) and (max-width: 999px) {
+  .ts-sheet .ts-title {
+    padding-top: 0.35rem;
+  }
+  .ts-sheet .ts-page-head {
+    margin-top: 0;
+  }
 }

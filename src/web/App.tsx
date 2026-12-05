@@ -11,7 +11,7 @@ import { api, ApiError, isOffline, login, type ReportQuery } from "./api.js";
 import { CategoryTree } from "./categories.js";
 import { AccountFilter } from "./components/AccountFilter.js";
 import { Chart } from "./components/Chart.js";
-import { RuleSheet } from "./components/RuleSheet.js";
+import { TxnSheet } from "./components/TxnSheet.js";
 import { RulesBuilder } from "./components/RulesBuilder.js";
 import { RecurringCard } from "./components/Recurring.js";
 import { TabIcon } from "./components/TabIcon.js";
@@ -938,8 +938,9 @@ export function App() {
       </div>
 
       {openTxn && categories && (
-        <RuleSheet
-          subject={{ kind: "txn", txn: openTxn }}
+        <TxnSheet
+          txn={openTxn}
+          categoryColor={theme.categoryColor}
           categories={categories}
           uiContext={uiContext}
           onClose={closeSheet}

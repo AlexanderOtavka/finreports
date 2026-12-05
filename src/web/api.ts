@@ -140,6 +140,8 @@ export const api = {
   /** Every transaction; the reports run over them in the browser. */
   transactions: () => request<TxnDto[]>("GET", "/transactions"),
   suggestions: (txnId: number) => request<SuggestionsDto>("GET", `/transactions/${txnId}/suggestions`),
+  /** Where it happened, in words ("Broadway, NYC"), or null. */
+  place: (txnId: number) => request<{ label: string | null }>("GET", `/transactions/${txnId}/place`, { loginOn401: false }),
   previewRule: (definition: RuleDefinition, excludeTxnId: number | undefined, signal?: AbortSignal) =>
     request<RulePreviewCounts>("POST", "/rules/preview", { body: { definition, excludeTxnId }, signal }),
   saveRule: (definition: RuleDefinition, applyToPast: boolean, uiContext: UiContext) =>
