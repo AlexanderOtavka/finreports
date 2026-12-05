@@ -1,29 +1,32 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TxnDto } from "../../shared/api.js";
 import { listMerchant } from "../../shared/gift.js";
 import type { CategoryTree } from "../categories.js";
 import { formatDate, formatMoney } from "../format.js";
-import { parseQuery, TxnSearch } from "../search.js";
+import type { HiddenField } from "../search.js";
 import { marks, type RecurringRule } from "../recurring.js";
 import { RepeatIcon } from "./Recurring.js";
 import { GiftIcon } from "./GiftSheet.js";
-import { Hl, SearchIcon } from "./search-parts.js";
+import { Hl } from "./search-parts.js";
 
 interface Props {
   /** Merchant keys a recurring rule marks. */
   recurring?: ReadonlyMap<string, RecurringRule>;
-  /** Every transaction in the selection, newest first. */
+  /** The transactions in the selection the filter matches (all of them, unfiltered), newest first. */
   items: TxnDto[];
+  /** All the transactions in the selection, matched or not. */
+  total: number;
   /** Until the transactions arrive. */
   loading: boolean;
   categories: CategoryTree;
   /** Ids just changed by the user, briefly highlighted. */
   flash: Set<number>;
-  /** The search box's text, or null while it is closed. */
-  search: string | null;
-  /** What the list is already narrowed to (the drill path and range), which search keeps. */
-  scope: string;
-  onSearch(query: string | null): void;
+  /** The search's terms (`parseQuery`), for highlighting; empty when not searching. */
+  terms: string[];
+  /** The search's text, for "No transactions match …". */
+  query: string;
+  /** The fields the row does not show that hold a term the row lacks (`Search.hiddenMatches`). */
+  hiddenMatches(txn: TxnDto, visible: string[]): HiddenField[];
   onOpen(txn: TxnDto): void;
 }
 
@@ -78,30 +81,13 @@ const PAGE = 100;
  * is spread out, a page at a time as the list scrolls. Give it a new `key` for a new selection,
  * so it starts again from the first page.
  */
-export function TxnList({ items, loading, categories, flash, search, scope, onSearch, onOpen, recurring }: Props) {
+export function TxnList({ items, total, loading, categories, flash, terms, query, hiddenMatches, onOpen, recurring }: Props) {
   const sentinel = useRef<HTMLDivElement>(null);
-  const input = useRef<HTMLInputElement>(null);
-  const section = useRef<HTMLElement>(null);
   const [limit, setLimit] = useState(PAGE);
-  const searching = search !== null;
-  const total = items.length;
-
-  // Typing stays snappy on a long list: the filter catches up a frame behind the keystrokes.
-  const query = useDeferredValue(search ?? "");
-  const terms = useMemo(() => parseQuery(query), [query]);
-  const index = useMemo(() => (searching ? new TxnSearch(items, categories) : null), [searching, items, categories]);
-  const shown = useMemo(() => (index && terms.length ? index.filter(terms) : items), [index, terms, items]);
-  const filtering = searching && terms.length > 0;
+  const searching = terms.length > 0;
+  const shown = items;
   const drawn = shown.length > limit ? shown.slice(0, limit) : shown;
   const hasMore = drawn.length < shown.length;
-
-  // The bar opens in place, under the chart. Opened empty, it takes the typing; opened with a
-  // query (a merchant from the sheet), it leaves the keyboard down and the page where it was.
-  const wasSearching = useRef(searching);
-  useEffect(() => {
-    if (searching && !wasSearching.current && !search) input.current?.focus();
-    wasSearching.current = searching;
-  }, [searching, search]);
 
   useEffect(() => {
     const node = sentinel.current;
@@ -113,48 +99,28 @@ export function TxnList({ items, loading, categories, flash, search, scope, onSe
     return () => io.disconnect();
   }, [hasMore, drawn.length]);
 
-  const header = searching ? (
-    <div className="txn-search" role="search">
-      <span className="txn-search-icon">
-        <SearchIcon />
-      </span>
-      <input
-        ref={input}
-        type="search"
-        className="txn-search-input"
-        placeholder="Merchant, date, category…"
-        value={search}
-        onChange={(e) => onSearch(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") onSearch(null);
-        }}
-        aria-label="Search transactions"
-        autoComplete="off"
-        enterKeyHint="search"
-        data-testid="txn-search"
-      />
-      <button type="button" className="txn-search-close" onClick={() => onSearch(null)} aria-label="Close search" data-testid="txn-search-close">
-        ×
-      </button>
-    </div>
-  ) : (
+  const header = (
     <h2 className="section-title">
       <span className="section-title-text">
-        <span>Transactions {!loading && <span className="muted">· {total.toLocaleString("en-US")}</span>}</span>
-        {!loading && total > 0 && <Totals txns={items} />}
+        <span>
+          Transactions{" "}
+          {!loading && (
+            <span className="muted" data-testid="txn-count">
+              · {searching ? `${shown.length.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}` : total.toLocaleString("en-US")}
+            </span>
+          )}
+        </span>
+        {!loading && shown.length > 0 && <Totals txns={shown} />}
       </span>
-      <button type="button" className="txn-search-open" onClick={() => onSearch("")} aria-label="Search transactions" title="Search transactions" data-testid="txn-search-open">
-        <SearchIcon />
-      </button>
     </h2>
   );
 
-  if (!searching && (loading || items.length === 0)) {
+  if (loading || shown.length === 0) {
     return (
       <div className="txns-area">
-        <section className="txns" aria-label="Transactions" ref={section}>
+        <section className="txns" aria-label="Transactions">
           <div className="txns-head">{header}</div>
-          <p className="empty">{loading ? "Loading…" : "No transactions in this selection."}</p>
+          <p className="empty">{loading ? "Loading…" : searching ? `No transactions match “${query.trim()}”.` : "No transactions in this selection."}</p>
         </section>
       </div>
     );
@@ -163,29 +129,8 @@ export function TxnList({ items, loading, categories, flash, search, scope, onSe
   let lastDate = "";
   return (
     <div className="txns-area">
-      <section className={`txns${searching ? " searching" : ""}`} aria-label="Transactions" ref={section}>
-        <div className="txns-head">
-          {header}
-          {searching && (
-            <p className="txn-search-status" aria-live="polite" data-testid="txn-search-status" data-query={query}>
-              {filtering ? (
-                <>
-                  <strong data-testid="txn-search-count">{shown.length.toLocaleString("en-US")}</strong> of {total.toLocaleString("en-US")} in{" "}
-                </>
-              ) : (
-                `Searching all ${total.toLocaleString("en-US")} transactions in `
-              )}
-              <span className="txn-search-scope" data-testid="txn-search-scope">{scope}</span>
-              {shown.length > 0 && (
-                <>
-                  <br />
-                  <Totals txns={shown} />
-                </>
-              )}
-            </p>
-          )}
-        </div>
-        {filtering && shown.length === 0 && <p className="empty">No transactions match “{query}”.</p>}
+      <section className="txns" aria-label="Transactions">
+        <div className="txns-head">{header}</div>
         <ul className="txn-list" data-testid="txn-list">
           {drawn.map((t) => {
             const showDate = t.date !== lastDate;
@@ -197,7 +142,7 @@ export function TxnList({ items, loading, categories, flash, search, scope, onSe
             const dateLabel = formatDate(t.date);
             const amount = `${inflow ? "+" : ""}${formatMoney(Math.abs(t.amount))}`;
             // A term found only in a field the row does not show: show that field.
-            const hits = filtering && index ? index.hiddenMatches(t, terms, [listMerchant(t), category, dateLabel, amount]) : [];
+            const hits = searching ? hiddenMatches(t, [listMerchant(t), category, dateLabel, amount]) : [];
             return (
               <li key={t.id} className={showDate ? "with-date" : undefined}>
                 {showDate && (

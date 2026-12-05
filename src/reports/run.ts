@@ -48,15 +48,17 @@ function under(report: ReportDefinition, txns: ReportTxn[], path: string[], dept
 
 /**
  * The chart data for the drill path, over `scoped` (from `inScope`). With a key tapped at every
- * level, the last level stays on screen with that key selected.
+ * level, the last level stays on screen with that key selected. The breadcrumbs are named from
+ * `labelScope`: under a filter, the unfiltered transactions, so a level the filter leaves empty
+ * is still "Restaurants", not its id.
  */
-export function runReport(report: ReportDefinition, scoped: ReportTxn[], drillPath: string[]): ReportData {
+export function runReport(report: ReportDefinition, scoped: ReportTxn[], drillPath: string[], labelScope: ReportTxn[] = scoped): ReportData {
   const path = normalizePath(report, drillPath);
   const level = Math.min(path.length, report.levels.length - 1);
   const rows = report.levels[level]!.rows(under(report, scoped, path, level));
   const breadcrumbs: Breadcrumb[] = [{ key: null, label: report.rootLabel }];
   for (let i = 0; i < path.length; i += 1) {
-    const labelRows = i === level ? rows : report.levels[i]!.rows(under(report, scoped, path, i));
+    const labelRows = i === level && labelScope === scoped ? rows : report.levels[i]!.rows(under(report, labelScope, path, i));
     breadcrumbs.push({ key: path[i]!, label: labelRows.find((r) => r.key === path[i])?.label ?? path[i]! });
   }
   return {
@@ -70,12 +72,19 @@ export function runReport(report: ReportDefinition, scoped: ReportTxn[], drillPa
   };
 }
 
+/** Under a filter, the projection needs matches in at least this many of the months before. */
+export const FILTERED_PROJECTION_MONTHS = 3;
+
 /**
  * Where the month of `today` is headed (`projection.ts`), for a report that projects it and a
  * range that runs from at least the 1st through today: over every transaction in `all` the
  * chart would count at the drill path, from the months before the range too. Null otherwise.
+ *
+ * `filtered`: `all` is only what a filter matched. Its history then has to show the matches as
+ * a habit (spending in at least 3 of the months before), or there is no projection: `blue
+ * bottle` projects, `trader sep` (one month a year) does not.
  */
-export function projection(report: ReportDefinition, all: ReportTxn[], ctx: ReportContext, today: string): MonthProjection | null {
+export function projection(report: ReportDefinition, all: ReportTxn[], ctx: ReportContext, today: string, filtered = false): MonthProjection | null {
   const monthStart = `${today.slice(0, 8)}01`;
   if (!report.projectsMonth || ctx.from > monthStart || ctx.to < today) return null;
   const [y, m] = today.split("-").map(Number) as [number, number];
@@ -95,7 +104,9 @@ export function projection(report: ReportDefinition, all: ReportTxn[], ctx: Repo
   const allStart = [...first.values()].reduce((a, b) => (a < b ? a : b));
   const lastStart = [...inUse].map((a) => first.get(a)!).reduce((a, b) => (a > b ? a : b), allStart);
   const withAll = projectMonth(scoped, today, lastStart);
-  return withAll && withAll.history.length >= 3 ? withAll : projectMonth(scoped, today, allStart);
+  const out = withAll && withAll.history.length >= 3 ? withAll : projectMonth(scoped, today, allStart);
+  if (filtered && out && out.history.filter((h) => h.total > 0).length < FILTERED_PROJECTION_MONTHS) return null;
+  return out;
 }
 
 /** The transactions behind the drill path, over `scoped` (from `inScope`), newest first. */
