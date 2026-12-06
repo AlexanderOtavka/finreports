@@ -482,7 +482,8 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.getByTestId("search-box").waitFor({ state: "detached" });
     await page.getByTestId("search-open").waitFor();
     assert(page.url() === beforeSearch, `no search in the URL (${page.url()})`);
-    assert(JSON.stringify(await chartRows()) === JSON.stringify(allRows), "the chart is whole again");
+    // The chart follows the (deferred) query a frame behind.
+    await waitFor(async () => JSON.stringify(await chartRows()) === JSON.stringify(allRows), "the chart to be whole again", 5_000);
     await page.evaluate(() => window.scrollTo(0, 0));
 
     // 2. Tap the Transportation slice: subcategories and a filtered list.

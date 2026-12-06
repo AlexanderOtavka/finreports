@@ -979,9 +979,6 @@ a {
   border: 0;
   border-radius: 0 var(--radius) var(--radius) 0;
   background: none;
-  font-size: 1.5rem;
-  font-weight: 700;
-  line-height: 1;
   color: var(--text);
   opacity: 0.45;
   cursor: pointer;
