@@ -6,7 +6,7 @@ import { formatDate, formatMoney, formatRange } from "../format.js";
 import { ruleCounts } from "../ledger.js";
 import { describePredicate, giftRuleWhen, ruleTitle } from "../rules-text.js";
 import { amountForms, dateForms, parseQuery, Search, type HiddenField } from "../search.js";
-import { Amount, confidenceLabel } from "./builder-parts.js";
+import { ArrowIcon, Amount, confidenceLabel } from "./builder-parts.js";
 import { GiftIcon, GiftSheet } from "./GiftSheet.js";
 import { RecurringFlow, RecurringSection, type CheckAnswer, type MarkedRule, type RecurringStart } from "./Recurring.js";
 import type { CheckIn, RecurringRule, RecurringSeries, RecurringSettings } from "../recurring.js";
@@ -15,6 +15,8 @@ import { Hl, SearchIcon } from "./search-parts.js";
 
 interface Props {
   categories: CategoryTree;
+  /** The chart's color for a top-level category. */
+  categoryColor?(topId: string): string | null;
   /** As shown: the server's, with the changes still on their way. */
   txns: TxnDto[] | null;
   rules: RuleDto[] | null;
@@ -106,7 +108,7 @@ function ruleShown(r: RuleItem, categories: CategoryTree): string[] {
  * category, grouped by description, each with the merchant it looks most like), then the rules
  * there are. Making a rule from a group sends the group down into the rules.
  */
-export function RulesBuilder({ categories, txns, rules, builder, error, onRetry, keyOf, onCreate, onUpdate, onDelete, recurring }: Props) {
+export function RulesBuilder({ categories, categoryColor, txns, rules, builder, error, onRetry, keyOf, onCreate, onUpdate, onDelete, recurring }: Props) {
   const [rec, setRec] = useState<RecurringStart | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   /** How many groups to draw; null for the default (the top few in "All", a page otherwise). */
@@ -428,7 +430,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
                       </span>
                       {best ? (
                         <span className="builder-match" data-testid="builder-match">
-                          <span className="builder-arrow" aria-hidden="true">→</span>
+                          <ArrowIcon />
                           <strong>
                             <Hl text={best.merchant} terms={terms} />
                           </strong>
@@ -436,9 +438,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
                             {" · "}
                             <Hl text={categories.name(best.categoryId)} terms={terms} />
                           </span>
-                          <span className={`confidence confidence-${confidenceLabel(best.confidence)}`} title="How sure the match is">
-                            {Math.round(best.confidence * 100)}%
-                          </span>
+                          <span className={`confidence confidence-${confidenceLabel(best.confidence)}`} title="How sure the match is"><span className="ts-text">{Math.round(best.confidence * 100)}%</span></span>
                         </span>
                       ) : (
                         <span className="builder-match muted">No match: name it</span>
@@ -547,7 +547,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
                             )}
                           </span>
                           <span className="builder-match">
-                            <span className="builder-arrow" aria-hidden="true">→</span>
+                            <ArrowIcon />
                             {then.gift && <Hl text="Hides the merchant" terms={terms} />}
                             {then.merchant && (
                               <strong>
@@ -588,7 +588,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
         <RuleSheet
           subject={open}
           categories={categories}
-          uiContext={UI_CONTEXT}
+          categoryColor={categoryColor}
           applied={applied}
           onClose={close}
           onSaveRule={saveRule}

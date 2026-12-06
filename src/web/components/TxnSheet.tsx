@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import type { CategoryDto, RecategorizeRequest, RulePreviewCounts, SuggestionsDto, TxnDto, UiContext } from "../../shared/api.js";
+import type { RecategorizeRequest, RulePreviewCounts, SuggestionsDto, TxnDto, UiContext } from "../../shared/api.js";
 import { descriptionKey } from "../../shared/merchant.js";
 import { ruleFor, type Predicate } from "../../shared/rules.js";
 import { PLAID_TAXONOMY } from "../../shared/taxonomy.js";
@@ -13,6 +13,7 @@ import { GiftIcon } from "./GiftSheet.js";
 import { RecurringToggle } from "./Recurring.js";
 import { lookUpUrl } from "./RuleSheet.js";
 import { useSheet } from "./sheet.js";
+import { CategoryPage, CategoryPill, CloseButton, Detail, EXTERNAL, FUNNEL, Icon, PageHead, PENCIL } from "./sheet-parts.js";
 
 /**
  * The sheet a transaction opens: read first, edit second.
@@ -72,18 +73,6 @@ function categorySourceLabel(provenance: string | null): string | null {
   return null;
 }
 
-const Icon = ({ d, size = 14, className }: { d: string; size?: number; className?: string }) => (
-  <svg className={`ts-icon${className ? ` ${className}` : ""}`} viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" focusable="false">
-    <path d={d} fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
-const CHEVRON = "m6 3 5 5-5 5";
-const BACK = "M10 3 5 8l5 5";
-const PENCIL = "M11.2 2.3a1.5 1.5 0 0 1 2.1 2.1L5.6 12.1 2.5 13l.9-3.1z";
-const EXTERNAL = "M9 2h5v5M14 2 7.5 8.5M12 9.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h3.5";
-const FUNNEL = "M2 3h12L9.5 8.5V13l-3 1.5V8.5z";
-const CLOSE = "M4 4l8 8M12 4l-8 8";
-const CHECK = "M3 8.5 6.5 12 13 4.5";
 
 export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, onSave, onSearchMerchant, recurring }: Props) {
   const key = descriptionKey(txn.description);
@@ -92,7 +81,6 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
   const [merchant, setMerchant] = useState(txn.merchant);
   const [renaming, setRenaming] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const [query, setQuery] = useState("");
   /** The category page's list: the suggestions, or every category. */
   const [scope, setScope] = useState<Scope>("one");
   const [applyToPast, setApplyToPast] = useState(true);
@@ -177,9 +165,6 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
     const ids = [...candidates.map((c) => c.categoryId), ...(suggestions?.likely ?? []), ...(suggestions?.recent ?? [])];
     return [...new Set(ids)].filter((id) => categories.byId.has(id) && id !== txn.categoryId).slice(0, 5);
   }, [candidates, suggestions, categories, txn.categoryId]);
-  const results = useMemo(() => categories.search(query), [categories, query]);
-  const kindOrder = { expense: 0, income: 1, transfer: 2 } as const;
-  const tops = [...categories.tops].sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind] || a.sort - b.sort);
 
   const nothingToDo = !changed && !giftChange && !recurringChange;
   /** Only the recurring switch changed: nothing for the ledger to save. */
@@ -202,18 +187,12 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
 
   const shownCategory = selected ?? txn.categoryId;
   const shownMerchant = merchantChange ? newMerchant! : txn.merchant;
-  const dot = (id: string | null) => {
-    const c = id ? categories.byId.get(id) : undefined;
-    const color = c ? categoryColor?.(c.parentId ?? c.id) : null;
-    return <span className="ts-dot" style={color ? { background: color } : undefined} aria-hidden="true" />;
-  };
   const plaidRaw = plaidLabel(txn.plaidPrimary, txn.plaidDetailed);
   const plaid = plaidRaw && plaidRaw !== categories.path(txn.categoryId) ? plaidRaw : null;
   const catSource = categorySourceLabel(txn.provenance);
 
   const pickCategory = (id: string) => {
     setSelected(id);
-    setQuery("");
     setEditing(null);
   };
   const undo = () => {
@@ -307,7 +286,7 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
                 <span className="ts-text ts-list-text">
                   <span className="ts-list-name">{c.merchant}</span> <span className="ts-list-parent">{categories.name(c.categoryId)}</span>
                 </span>
-                <span className={`ts-list-end confidence confidence-${confidenceLabel(c.confidence)}`}>{Math.round(c.confidence * 100)}%</span>
+                <span className={`ts-list-end confidence confidence-${confidenceLabel(c.confidence)}`}><span className="ts-text">{Math.round(c.confidence * 100)}%</span></span>
               </button>
             ))}
           </div>
@@ -316,75 +295,16 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
     </div>
   );
 
-  const catRow = (c: CategoryDto, sub = false) => (
-    <button
-      key={c.id}
-      type="button"
-      role="option"
-      aria-selected={shownCategory === c.id}
-      className={`ts-list-row${sub ? " sub" : ""}${shownCategory === c.id ? " selected" : ""}`}
-      onClick={() => pickCategory(c.id)}
-      data-category-id={c.id}
-    >
-      {!sub && dot(c.id)}
-      <span className="ts-text ts-list-text">
-        <span className="ts-list-name">{c.name}</span>
-        {c.parentId && !sub && <> <span className="ts-list-parent">{categories.name(c.parentId)}</span></>}
-      </span>
-      {shownCategory === c.id && <Icon d={CHECK} size={16} className="ts-list-end ts-check" />}
-    </button>
-  );
-
   const categoryEditor = (
-    <div className="ts-page" data-testid="category-editor">
-      <input
-        type="search"
-        className="search ts-input"
-        placeholder="Search categories"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        aria-label="Search categories"
-        data-testid="category-search"
-      />
-      {query ? (
-        <div className="ts-list" role="listbox" aria-label="Categories found">
-          {results.length > 0 ? results.map((c) => catRow(c)) : <p className="empty">No category matches “{query}”.</p>}
-        </div>
-      ) : (
-        <>
-          {txn.categoryId && categories.byId.has(txn.categoryId) && (
-            <>
-              <span className="ts-label">
-                Now{catSource && <span className="ts-label-note"> · {catSource}</span>}
-              </span>
-              <div className="ts-list">{catRow(categories.byId.get(txn.categoryId)!)}</div>
-            </>
-          )}
-          {quick.length > 0 && (
-            <>
-              <span className="ts-label">Suggested</span>
-              <div className="ts-list" role="listbox" aria-label="Suggested categories">
-                {quick.map((id) => catRow(categories.byId.get(id)!))}
-              </div>
-            </>
-          )}
-          {plaid && (
-            <p className="sheet-hint">
-              Plaid guessed <strong>{plaid}</strong>
-            </p>
-          )}
-          <span className="ts-label">All categories</span>
-          <div className="ts-list" role="listbox" aria-label="All categories" data-testid="all-categories">
-            {tops.map((top) => (
-              <div key={top.id} className="ts-list-group">
-                {catRow(top)}
-                {(categories.children.get(top.id) ?? []).map((c) => catRow(c, true))}
-              </div>
-            ))}
-          </div>
-        </>
-      )}
-    </div>
+    <CategoryPage
+      categories={categories}
+      selected={shownCategory}
+      current={txn.categoryId ? { id: txn.categoryId, note: catSource } : null}
+      quick={quick}
+      plaid={plaid}
+      categoryColor={categoryColor}
+      onPick={pickCategory}
+    />
   );
 
   // --- The rule, once something changed --------------------------------------------------
@@ -466,24 +386,16 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
   // --- Reading ---------------------------------------------------------------------------
 
   const detail = (label: ReactNode, value: ReactNode, mono = false) => (
-    <div className="ts-detail">
-      <dt>{label}</dt>
-      <dd className={mono ? "mono" : undefined}>{value}</dd>
-    </div>
+    <Detail label={label} mono={mono}>
+      {value}
+    </Detail>
   );
 
   let content: ReactNode;
   if (editing) {
     content = (
       <>
-        <header className="ts-page-head">
-          <button type="button" className="ts-back" onClick={() => setEditing(null)} data-testid="editor-back">
-            <Icon d={BACK} size={16} /> <span className="ts-text">Back</span>
-          </button>
-          <h2 id="sheet-title" className="ts-page-title">
-            Category
-          </h2>
-        </header>
+        <PageHead title="Category" onBack={() => setEditing(null)} />
         <div className="sheet-body ts-body">{categoryEditor}</div>
       </>
     );
@@ -514,25 +426,11 @@ export function TxnSheet({ txn, categories, uiContext, categoryColor, onClose, o
               {txn.amount > 0 ? "+" : txn.type === "transfer" ? "" : "−"}
               {formatMoney(Math.abs(txn.amount))}
             </span>
-            <button type="button" className="ts-close" onClick={onClose} aria-label="Close">
-              <Icon d={CLOSE} size={16} />
-            </button>
+            <CloseButton onClose={onClose} />
           </div>
           {namingHelp}
           <div className="ts-title-meta">
-            <button
-              type="button"
-              className={`ts-pill${categoryChange ? " changed" : ""}`}
-              onClick={() => setEditing("category")}
-              data-testid="edit-category"
-            >
-              {dot(shownCategory)}
-              <span className="ts-text ts-pill-text">
-                <span className="ts-pill-name">{categories.name(shownCategory)}</span>
-                {categories.parentName(shownCategory) && <> <span className="ts-pill-parent">{categories.parentName(shownCategory)}</span></>}
-              </span>
-              <Icon d={CHEVRON} size={12} className="ts-chevron" />
-            </button>
+            <CategoryPill id={shownCategory} categories={categories} categoryColor={categoryColor} changed={categoryChange} onClick={() => setEditing("category")} />
             {changed && !naming && (
               <button type="button" className="ts-undo" onClick={undo} data-testid="undo">
                 <span className="ts-text">Undo</span>

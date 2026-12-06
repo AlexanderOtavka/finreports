@@ -1830,15 +1830,21 @@ a {
   font-size: 0.9rem;
 }
 .builder-arrow {
+  flex: none;
+  width: 0.95em;
+  height: 0.7em;
   color: var(--accent);
 }
 /* Bootstrap's success/warning/default labels. */
 .confidence {
   margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  height: 1.75em;
   font-size: 0.72rem;
   font-weight: 700;
   border-radius: 0.25em;
-  padding: 0.2em 0.5em 0.25em;
+  padding: 0 0.5em;
   color: #fff;
   font-variant-numeric: tabular-nums;
 }
@@ -2142,27 +2148,6 @@ a {
 .rec-cadences .chip {
   border-radius: 999px;
 }
-.rec-stats {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 0.5rem;
-  margin-bottom: 0.75rem;
-}
-.rec-stats > div {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  background: var(--surface-2);
-  border-radius: var(--radius);
-  padding: 0.5rem 0.6rem;
-  font-size: 0.78rem;
-}
-.rec-stat {
-  font-size: 1.05rem;
-  font-weight: 600;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
 .rec-bars {
   display: flex;
   align-items: flex-end;
@@ -2191,7 +2176,7 @@ a {
 .rec-card-head {
   display: flex;
   justify-content: space-between;
-  align-items: flex-start;
+  align-items: baseline;
   gap: 0.75rem;
   padding: 0.6rem 0.75rem 0.4rem;
 }
@@ -2241,7 +2226,7 @@ a {
 .rec-row {
   width: 100%;
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 0.75rem;
   background: none;
@@ -2756,6 +2741,114 @@ h2.ts-title-merchant {
   margin-top: 0.7rem;
 }
 
+/* The rule sheet (RuleSheet.tsx), in the transaction sheet's parts. */
+.ts-pill.empty .ts-pill-name {
+  font-weight: 400;
+  color: var(--text-3);
+}
+.ts-split {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+.ts-split .link-button {
+  flex: none;
+  font: inherit;
+}
+.ts-plain {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.ts-plain li + li {
+  margin-top: 0.25rem;
+}
+.ts-list-row .confidence {
+  flex: none;
+  display: flex;
+  align-items: center;
+  height: 1.35rem;
+  padding: 0 0.45rem;
+}
+.ts-list-check {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  width: 1rem;
+  color: var(--accent);
+}
+.ts-why {
+  margin: 0.5rem 0.1rem 0;
+  font-size: 0.82rem;
+  color: var(--text-3);
+}
+.ts-why p {
+  margin: 0;
+}
+.ts-why ul {
+  list-style: none;
+  margin: 0.3rem 0 0;
+  padding: 0;
+}
+.ts-why li {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+}
+.ts-why .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.76rem;
+  color: var(--text-2);
+}
+/* A transaction in a list: what and when on two lines, the amount on the first's baseline. */
+.ts-list-row.ts-txn-row {
+  align-items: baseline;
+  padding-top: 0.6rem;
+  padding-bottom: 0.6rem;
+  min-height: 0;
+  cursor: default;
+}
+.ts-list-row.ts-txn-row:hover {
+  background: none;
+}
+.ts-txn-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+.ts-txn-head {
+  overflow-wrap: anywhere;
+}
+.ts-txn-head .mono {
+  font-size: 0.8rem;
+}
+.ts-txn-meta {
+  font-size: 0.8rem;
+  color: var(--text-3);
+}
+.ts-txn-amount {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.ts-list-row.ts-more {
+  justify-content: center;
+  color: var(--link);
+}
+.ts-list-row.ts-more.muted {
+  color: var(--text-3);
+  cursor: default;
+}
+.ts-action.ts-danger {
+  color: var(--outflow);
+}
+.ts-action.ts-danger.confirm {
+  border-color: var(--outflow);
+}
+
 /* A dialog on a wide screen: no handle above the title, and room at the sides. */
 @media (min-width: 720px) {
   .ts-sheet .ts-title {
@@ -2871,8 +2964,11 @@ h2.ts-title-merchant {
   margin-top: 0.4rem;
 }
 .check-actions .chip {
+  display: flex;
+  align-items: center;
+  height: 1.9rem;
   font-size: 0.85rem;
-  padding: 0.3rem 0.7rem;
+  padding: 0 0.75rem;
 }
 .check-actions .chip.check-go {
   background: var(--accent);
@@ -2904,42 +3000,6 @@ h2.ts-title-merchant {
 }
 
 /* The picker. */
-.rec-picks {
-  list-style: none;
-  margin: 0.5rem 0 0;
-  padding: 0;
-}
-.rec-pick {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 0.75rem;
-  background: none;
-  border: 0;
-  border-top: 1px solid var(--border-soft);
-  padding: 0.5rem 0;
-  text-align: left;
-  cursor: pointer;
-}
-.rec-picks li:first-child .rec-pick {
-  border-top: 0;
-}
-.rec-pick:hover {
-  background: var(--hover);
-}
-.rec-pick-main {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  flex: 1;
-}
-.rec-pick-main .muted {
-  font-size: 0.78rem;
-}
-.rec-pick .outflow {
-  flex: none;
-}
 
 /* The sheet: month by month, and the segmented choices. */
 .rec-months {
@@ -2998,42 +3058,69 @@ h2.ts-title-merchant {
   margin: 0.45rem 0 0;
   font-size: 0.74rem;
 }
-.rec-seg {
-  display: flex;
-}
-.rec-seg .chip {
-  flex: 1;
-  text-align: center;
-}
-.rec-field {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  margin-top: 0.45rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.35rem 0.4rem 0.35rem 0.7rem;
-  font-size: 0.92rem;
-}
-.rec-field select {
-  font: inherit;
-  color: var(--text);
-  background: var(--surface);
-  border: 0;
-}
 
-/* The transaction sheet's Recurring row: the cadence and what it means, under the switch. */
-.ts-rec-cadences {
-  margin-top: 0.65rem;
+/* A choice as its value and a chevron, the native picker over it (the wheel, on a phone). */
+.ts-select {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
 }
-.ts-rec-note {
-  margin: 0.55rem 0 0;
-  font-size: 0.85rem;
+.ts-select select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 2rem;
+  max-width: 100%;
+  margin: 0;
+  padding: 0 1.7rem 0 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  cursor: pointer;
+}
+.ts-select select:hover,
+.ts-select select:focus-visible {
+  border-color: var(--accent);
+}
+.ts-select-chevron {
+  position: absolute;
+  right: 0.65rem;
+  transform: rotate(90deg);
+  color: var(--text-3);
+  pointer-events: none;
+}
+/* What a detail's choice means, under it. */
+.ts-detail-note {
+  display: block;
+  margin-top: 0.45rem;
+  font-size: 0.82rem;
+  color: var(--text-3);
+}
+.ts-detail-note strong {
   color: var(--text-2);
 }
-.ts-rec-note strong {
-  color: var(--text);
+.ts-amount-unit {
+  font-size: 0.85rem;
+  font-weight: 400;
+  color: var(--text-3);
+}
+.rec-settings {
+  margin-top: 0.75rem;
+}
+.rec-settings .ts-segmented {
+  width: 100%;
+}
+.rec-last {
+  margin-top: 0.55rem;
+}
+.rec-pick .rec-strip {
+  margin-top: 0.3rem;
+}
+.rec-pick .ts-txn-amount {
+  color: var(--outflow);
 }
 .toast-undo {
   margin-left: 1rem;

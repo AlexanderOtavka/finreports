@@ -854,6 +854,7 @@ export function App() {
           {categories ? (
             <RulesBuilder
               categories={categories}
+              categoryColor={theme.categoryColor}
               txns={txns}
               rules={ledger.state.rules}
               builder={ledger.state.builder}

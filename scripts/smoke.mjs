@@ -694,7 +694,7 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await tj.click();
     await page.locator("[data-testid=sheet][data-kind=group]").waitFor();
     assert((await page.getByTestId("candidate").first().getAttribute("aria-checked")) === "true", "the best match is picked");
-    assert((await page.getByTestId("merchant-input").inputValue()) === "Trader Joe's", "the merchant is copied from it");
+    assert((await page.getByTestId("edit-merchant").innerText()).includes("Trader Joe's"), "the merchant is copied from it");
     await page.getByTestId("preview-count").waitFor();
     const proposalCount = Number(await page.getByTestId("preview-count").innerText());
     assert(proposalCount > 5, `the rule would change the group (${proposalCount})`);
@@ -748,10 +748,11 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.getByTestId("applied-txn").first().waitFor();
     const appliedRows = await page.getByTestId("applied-txn").count();
     assert(appliedRows === proposalCount, `the sheet lists what the rule set (${appliedRows})`);
-    assert((await page.getByTestId("save").isDisabled()), "nothing to save before a change");
+    assert((await page.getByTestId("save").count()) === 0, "nothing to save before a change");
     await shot("rule-sheet");
+    await page.getByTestId("edit-category").click();
     await page.getByTestId("category-search").fill("restaurant");
-    await page.locator('.tree [data-category-id="food-and-drink.restaurant"]').click();
+    await page.locator('[data-testid=category-editor] [data-category-id="food-and-drink.restaurant"]').click();
     await page.getByTestId("preview-count").waitFor();
     assert(Number(await page.getByTestId("preview-count").innerText()) === proposalCount, "the edit would recategorize what the rule set");
     await page.getByTestId("save").click();

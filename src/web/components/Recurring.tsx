@@ -17,8 +17,9 @@ import {
   type RecurringSettings,
   type RecurringSpend,
 } from "../recurring.js";
-import { Amount, confidenceLabel } from "./builder-parts.js";
+import { ArrowIcon, Amount, confidenceLabel } from "./builder-parts.js";
 import { useSheet } from "./sheet.js";
+import { CHEVRON, CloseButton, Detail, Icon } from "./sheet-parts.js";
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 const CADENCE_KEYS = Object.keys(CADENCES) as Cadence[];
@@ -92,7 +93,7 @@ function CheckInItem({ check, today, onAnswer }: { check: CheckIn; today: string
   const answer = (a: CheckAnswer) => () => onAnswer(check, a);
   const button = (label: string, a: CheckAnswer, go = false) => (
     <button type="button" className={`chip${go ? " check-go" : ""}`} onClick={answer(a)} data-testid={`check-${a}`}>
-      {label}
+      <span className="ts-text">{label}</span>
     </button>
   );
   const head = (label: string, amount: string) => (
@@ -286,12 +287,10 @@ export function RecurringSection({ suggestions, marked, checks, today, collapsed
                   </span>
                   <Strip series={s} today={today} />
                   <span className="builder-match">
-                    <span className="builder-arrow" aria-hidden="true">→</span>
+                    <ArrowIcon />
                     <span>Mark recurring</span>
                     <span className="muted"> · ≈{formatMoneyShort(s.perMonth)}/mo</span>
-                    <span className={`confidence confidence-${confidenceLabel(s.confidence)}`} title="How steady the dates and amounts are">
-                      {Math.round(s.confidence * 100)}%
-                    </span>
+                    <span className={`confidence confidence-${confidenceLabel(s.confidence)}`} title="How steady the dates and amounts are"><span className="ts-text">{Math.round(s.confidence * 100)}%</span></span>
                   </span>
                 </button>
               </li>
@@ -376,53 +375,54 @@ export function AddRecurringSheet({ txns, marked, today, onClose, onPick }: AddP
   ).slice(0, 8);
   return (
     <div className="sheet-backdrop" onClick={onClose} data-testid="sheet-backdrop">
-      <div className="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" ref={sheet} tabIndex={-1} onClick={(e) => e.stopPropagation()} data-testid="recurring-add-sheet">
+      <div className="sheet ts-sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" ref={sheet} tabIndex={-1} onClick={(e) => e.stopPropagation()} data-testid="recurring-add-sheet">
         <div className="sheet-handle" aria-hidden="true" />
-        <header className="sheet-header">
-          <div className="sheet-title-row">
-            <h2 id="sheet-title">Add a recurring charge</h2>
+        <header className="ts-title">
+          <div className="ts-title-row">
+            <h2 id="sheet-title" className="ts-title-merchant">
+              Add a recurring charge
+            </h2>
+            <CloseButton onClose={onClose} />
           </div>
-          <p className="sheet-sub">For a bill the app didn't spot: too few charges, or too uneven.</p>
-          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
-            ×
-          </button>
+          <p className="ts-title-sub">For a bill the app didn't spot: too few charges, or too uneven.</p>
         </header>
-        <div className="sheet-body">
-          <h3 className="sheet-section">Merchant</h3>
+        <div className="sheet-body ts-body">
           <input
-            className="search sheet-input"
+            className="search ts-input"
             type="search"
             placeholder="Search merchants"
+            aria-label="Search merchants"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
             data-testid="recurring-add-search"
           />
           {shown.length === 0 ? (
-            <p className="sheet-note">No charges from a merchant like “{query}”.</p>
+            <p className="sheet-hint">No charges from a merchant like “{query}”.</p>
           ) : (
-            <ul className="rec-picks">
-              {shown.map((s) => {
-                const dates = s.txns.map((t) => t.date);
-                const gaps = dates.slice(1).map((d, i) => Math.round((Date.parse(d) - Date.parse(dates[i]!)) / 86_400_000));
-                return (
-                  <li key={s.key}>
-                    <button type="button" className="rec-pick" onClick={() => onPick(s)} data-testid="recurring-add-pick">
-                      <span className="rec-pick-main">
-                        <strong>{s.label}</strong>
-                        <span className="muted">
+            <>
+              <span className="ts-label">{q ? "Merchants" : "Most charged"}</span>
+              <div className="ts-list">
+                {shown.map((s) => {
+                  const dates = s.txns.map((t) => t.date);
+                  const gaps = dates.slice(1).map((d, i) => Math.round((Date.parse(d) - Date.parse(dates[i]!)) / 86_400_000));
+                  return (
+                    <button key={s.key} type="button" className="ts-list-row ts-txn-row rec-pick" onClick={() => onPick(s)} data-testid="recurring-add-pick">
+                      <span className="ts-txn-main">
+                        <span className="ts-txn-head ts-list-name">{s.label}</span>
+                        <span className="ts-txn-meta">
                           {s.txns.length === 1
                             ? `1 charge · ${formatDate(s.first)}`
                             : `${plural(s.txns.length, "charge")} since ${formatDate(s.first)}${gaps.length > 1 ? ` · every ${Math.min(...gaps)}–${Math.max(...gaps)} days` : ""}`}
                         </span>
                         <Strip series={s} today={today} />
                       </span>
-                      <span className="outflow">{usual(s)}</span>
+                      <span className="ts-txn-amount">{usual(s)}</span>
                     </button>
-                  </li>
-                );
-              })}
-            </ul>
+                  );
+                })}
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -503,11 +503,19 @@ export function RecurringSheet({ subject, today, onClose, onSave, onRemove }: Sh
   const dates = [...new Set(all.txns.map((t) => t.date))].reverse();
   const band = rule?.amount ?? all.typical;
   const cal = months(all, settings, today);
+  const label = rule?.label ?? all.label;
+
+  const seg = (on: boolean, text: string, onClick: () => void, testId?: string) => (
+    <button type="button" role="radio" aria-checked={on} className={on ? "selected" : ""} onClick={onClick} data-testid={testId}>
+      <span className="ts-text">{text}</span>
+    </button>
+  );
+  const status = endedOn ? `Ended ${formatDate(endedOn)}` : shown?.lapsed ? `None since ${formatDate(shown.last)}` : shown ? `Next ≈ ${formatDate(shown.next)}` : null;
 
   return (
     <div className="sheet-backdrop" onClick={onClose} data-testid="sheet-backdrop">
       <div
-        className="sheet"
+        className="sheet ts-sheet"
         role="dialog"
         aria-modal="true"
         aria-labelledby="sheet-title"
@@ -517,163 +525,116 @@ export function RecurringSheet({ subject, today, onClose, onSave, onRemove }: Sh
         data-testid="recurring-sheet"
       >
         <div className="sheet-handle" aria-hidden="true" />
-        <header className="sheet-header">
-          <div className="sheet-title-row">
-            <h2 id="sheet-title" className="sheet-merchant">
-              <span className="sheet-merchant-text">{rule?.label ?? all.label}</span>
+        <header className="ts-title">
+          <div className="ts-title-row">
+            <h2 id="sheet-title" className="ts-title-merchant">
+              {label}
             </h2>
+            {shown && <span className="ts-amount">≈{formatMoneyShort(shown.perMonth)}<span className="ts-amount-unit">/mo</span></span>}
+            <CloseButton onClose={onClose} />
           </div>
-          <p className="sheet-sub">
-            Marks every charge from this merchant <span className="prov prov-recurring"><RepeatIcon /> Recurring</span>, the past ones and each new
-            one as it comes in. The reports show what it costs on average over the range.
+          <p className="ts-title-sub">
+            <span className="prov prov-recurring">
+              <RepeatIcon /> {CADENCES[cadence].label}
+            </span>
+            <span>{[status, shown ? `${usual(shown)} ${shown.varies ? "usually" : "each"}` : null].filter(Boolean).join(" · ")}</span>
           </p>
-          <button type="button" className="sheet-close" onClick={onClose} aria-label="Close">
-            ×
-          </button>
         </header>
 
-        <div className="sheet-body">
-          <section aria-labelledby="rec-months-label">
-            <h3 className="sheet-section" id="rec-months-label">
-              Month by month
-            </h3>
-            <ol className="rec-months" data-testid="recurring-months">
-              {cal.map(({ month, state }) => (
-                <li key={month} title={`${month}: ${STATE_LABEL[state as keyof typeof STATE_LABEL]}`} data-state={state}>
-                  <i className={`rec-dot rec-dot-${state}`} />
-                  {new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "narrow", timeZone: "UTC" })}
-                </li>
+        <div className="sheet-body ts-body">
+          <span className="ts-label" id="rec-months-label">
+            Month by month
+          </span>
+          <ol className="rec-months" aria-labelledby="rec-months-label" data-testid="recurring-months">
+            {cal.map(({ month, state }) => (
+              <li key={month} title={`${month}: ${STATE_LABEL[state as keyof typeof STATE_LABEL]}`} data-state={state}>
+                <i className={`rec-dot rec-dot-${state}`} />
+                {new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-US", { month: "narrow", timeZone: "UTC" })}
+              </li>
+            ))}
+          </ol>
+          <p className="rec-legend muted">
+            {(["hit", "miss", "off", "ended"] as const)
+              .filter((state) => cal.some((c) => c.state === state))
+              .map((state) => (
+                <span key={state}>
+                  <i className={`rec-dot rec-dot-${state}`} /> {LEGEND[state]}
+                </span>
               ))}
-            </ol>
-            <p className="rec-legend muted">
-              {(["hit", "miss", "off", "ended"] as const)
-                .filter((state) => cal.some((c) => c.state === state))
-                .map((state) => (
-                  <span key={state}>
-                    <i className={`rec-dot rec-dot-${state}`} /> {LEGEND[state]}
-                  </span>
-                ))}
-            </p>
-          </section>
+          </p>
 
-          <section aria-labelledby="rec-cadence-label">
-            <h3 className="sheet-section" id="rec-cadence-label">
-              How often
-            </h3>
-            <div className="rec-cadences" role="radiogroup" aria-labelledby="rec-cadence-label">
-              {CADENCE_KEYS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  role="radio"
-                  aria-checked={cadence === c}
-                  className={`chip${cadence === c ? " selected" : ""}`}
-                  onClick={() => setCadence(c)}
-                >
-                  {CADENCES[c].label}
-                </button>
-              ))}
-            </div>
-            <p className="sheet-hint">
-              {subject.manual || all.confidence < 0.6 ? (
-                <>The dates don't have to line up: every charge is marked. The cadence sets what a month costs, and when one is due.</>
-              ) : cadence === all.cadence ? (
-                <>
-                  Detected from {plural(all.txns.length, "charge")}, {Math.round(all.confidence * 100)}% sure
-                </>
-              ) : (
-                <>Detected as {CADENCES[all.cadence].label.toLowerCase()}</>
-              )}
-            </p>
-          </section>
-
-          <section aria-labelledby="rec-runs-label">
-            <h3 className="sheet-section" id="rec-runs-label">
-              Runs
-            </h3>
-            <div className="range-bar rec-seg" role="radiogroup" aria-labelledby="rec-runs-label">
-              <button type="button" role="radio" aria-checked={!endedOn} className={`chip${!endedOn ? " selected" : ""}`} onClick={() => setEndedOn(null)}>
-                Still going
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={Boolean(endedOn)}
-                className={`chip${endedOn ? " selected" : ""}`}
-                onClick={() => setEndedOn(endedOn ?? all.last)}
-                data-testid="recurring-ended"
-              >
-                Ended
-              </button>
-            </div>
-            {endedOn ? (
-              <>
-                <label className="rec-field">
-                  <span>Last charge</span>
-                  <select value={endedOn} onChange={(e) => setEndedOn(e.target.value)} data-testid="recurring-ended-on">
-                    {dates.map((d) => (
-                      <option key={d} value={d}>
-                        {formatDate(d)}
+          <dl className="ts-details rec-settings">
+            <Detail label={<label htmlFor="rec-cadence">How often</label>}>
+              <span className="ts-split">
+                <span className="ts-select">
+                  <select id="rec-cadence" value={cadence} onChange={(e) => setCadence(e.target.value as Cadence)} data-testid="recurring-cadence">
+                    {CADENCE_KEYS.map((c) => (
+                      <option key={c} value={c}>
+                        {CADENCES[c].label}
                       </option>
                     ))}
                   </select>
-                </label>
-                <p className="sheet-hint">
-                  Expects nothing after it: the reports stop counting it{left > 0 && !amount ? `, and ${plural(left, "later charge")} aren't marked` : ""}. A new charge asks whether it started again.
-                </p>
-              </>
-            ) : (
-              shown?.lapsed && <p className="sheet-hint">No charge since {formatDate(shown.last)}. Ended?</p>
-            )}
-          </section>
-
-          <section aria-labelledby="rec-amount-label">
-            <h3 className="sheet-section" id="rec-amount-label">
-              Amount
-            </h3>
-            <div className="range-bar rec-seg" role="radiogroup" aria-labelledby="rec-amount-label">
-              <button type="button" role="radio" aria-checked={!amount} className={`chip${!amount ? " selected" : ""}`} onClick={() => setAmount(null)}>
-                Any amount
-              </button>
-              <button
-                type="button"
-                role="radio"
-                aria-checked={Boolean(amount)}
-                className={`chip${amount ? " selected" : ""}`}
-                onClick={() => setAmount(band)}
-                data-testid="recurring-amount"
-              >
-                About {formatMoneyShort(band)}
-              </button>
-            </div>
-            <p className="sheet-hint">
-              {amount
-                ? outOfBand > 0
-                  ? `Leaves out ${plural(outOfBand, "charge")} more than ${Math.round(AMOUNT_BAND * 100)}% away from ${formatMoneyShort(amount)}.`
-                  : `Every charge so far is within ${Math.round(AMOUNT_BAND * 100)}% of ${formatMoneyShort(amount)}.`
-                : "For a merchant that also sells one-offs, mark only charges near the usual one."}
-            </p>
-          </section>
-
-          {shown && (
-            <section aria-labelledby="rec-cost-label">
-              <h3 className="sheet-section" id="rec-cost-label">
-                What it costs
-              </h3>
-              <div className="rec-stats">
-                <div>
-                  <span className="rec-stat">{usual(shown)}</span>
-                  <span className="muted">{shown.varies ? "usual payment, varies" : "each payment"}</span>
-                </div>
-                <div>
-                  <span className="rec-stat">≈{formatMoneyShort(shown.perMonth)}</span>
-                  <span className="muted">a month</span>
-                </div>
-                <div>
-                  <span className="rec-stat">{endedOn || shown.lapsed ? "—" : formatDate(shown.next)}</span>
-                  <span className="muted">{endedOn ? `ended ${formatDate(endedOn)}` : shown.lapsed ? `none since ${formatDate(shown.last)}` : "due, about"}</span>
-                </div>
+                  <Icon d={CHEVRON} size={12} className="ts-select-chevron" />
+                </span>
+              </span>
+              <span className="ts-detail-note">
+                {subject.manual || all.confidence < 0.6
+                  ? "Every charge is marked, on time or not. This sets what a month costs and when one is due."
+                  : cadence === all.cadence
+                    ? `Detected from ${plural(all.txns.length, "charge")}, ${Math.round(all.confidence * 100)}% sure`
+                    : `Detected as ${CADENCES[all.cadence].label.toLowerCase()}`}
+              </span>
+            </Detail>
+            <Detail label="Runs">
+              <div className="ts-segmented" role="radiogroup" aria-label="Runs">
+                {seg(!endedOn, "Still going", () => setEndedOn(null))}
+                {seg(Boolean(endedOn), "Ended", () => setEndedOn(endedOn ?? all.last), "recurring-ended-toggle")}
               </div>
+              {endedOn ? (
+                <>
+                  <span className="ts-split rec-last">
+                    <label htmlFor="rec-ended-on" className="muted">
+                      Last charge
+                    </label>
+                    <span className="ts-select">
+                      <select id="rec-ended-on" value={endedOn} onChange={(e) => setEndedOn(e.target.value)} data-testid="recurring-ended-on">
+                        {dates.map((d) => (
+                          <option key={d} value={d}>
+                            {formatDate(d)}
+                          </option>
+                        ))}
+                      </select>
+                      <Icon d={CHEVRON} size={12} className="ts-select-chevron" />
+                    </span>
+                  </span>
+                  <span className="ts-detail-note">
+                    Expects nothing after it{left > 0 && !amount ? `, and ${plural(left, "later charge")} aren't marked` : ""}. A new charge asks whether it started again.
+                  </span>
+                </>
+              ) : (
+                shown?.lapsed && <span className="ts-detail-note">No charge since {formatDate(shown.last)}. Ended?</span>
+              )}
+            </Detail>
+            <Detail label="Amount">
+              <div className="ts-segmented" role="radiogroup" aria-label="Amount">
+                {seg(!amount, "Any", () => setAmount(null))}
+                {seg(Boolean(amount), `About ${formatMoneyShort(band)}`, () => setAmount(band), "recurring-amount")}
+              </div>
+              <span className="ts-detail-note">
+                {amount
+                  ? outOfBand > 0
+                    ? `Leaves out ${plural(outOfBand, "charge")} more than ${Math.round(AMOUNT_BAND * 100)}% away.`
+                    : `Every charge so far is within ${Math.round(AMOUNT_BAND * 100)}%.`
+                  : "For a merchant that also sells one-offs: mark only charges near the usual one."}
+              </span>
+            </Detail>
+          </dl>
+
+          {shown && bars.length > 0 && (
+            <>
+              <span className="ts-label">
+                Payments<span className="ts-label-note"> · {shown.varies ? `usually ${usual(shown)}, varies` : `${usual(shown)} each`}</span>
+              </span>
               <div className="rec-bars" aria-hidden="true">
                 {bars.map((p) => (
                   <span key={p.txns[0]!.id} className="rec-bar" style={{ height: `${Math.max(8, (p.amount / max) * 100)}%` }} title={`${formatDate(p.date)} ${formatMoney(p.amount)}`} />
@@ -683,53 +644,62 @@ export function RecurringSheet({ subject, today, onClose, onSave, onRemove }: Sh
                 <span>{formatDate(bars[0]!.date)}</span>
                 <span>{formatDate(bars.at(-1)!.date)}</span>
               </div>
-            </section>
+            </>
           )}
 
-          <section aria-labelledby="rec-charges-label" className="sheet-applied">
-            <h3 className="sheet-section" id="rec-charges-label">
-              {rule ? "Marks" : "Would mark"} {plural(shown?.txns.length ?? 0, "charge")}
-            </h3>
-            <ul className="sheet-txns">
-              {recent.map((x) => (
-                <li key={x.id}>
-                  <span className="sheet-txn-main">
-                    <span className="mono">{x.description}</span>
-                    <span className="muted">
-                      {formatDate(x.date)}
-                      {x.accountName ? ` · ${x.accountName}` : ""}
-                    </span>
+          <span className="ts-label">
+            {rule ? "Marks" : "Would mark"} {plural(shown?.txns.length ?? 0, "charge")}
+          </span>
+          <div className="ts-list">
+            {recent.map((x) => (
+              <div key={x.id} className="ts-list-row ts-txn-row">
+                <span className="ts-txn-main">
+                  <span className="ts-txn-head mono">{x.description}</span>
+                  <span className="ts-txn-meta">
+                    {formatDate(x.date)}
+                    {x.accountName ? ` · ${x.accountName}` : ""}
                   </span>
+                </span>
+                <span className="ts-txn-amount">
                   <Amount value={x.amount} />
-                </li>
-              ))}
-            </ul>
-            {shown && shown.txns.length > recent.length && <p className="sheet-note">and {plural(shown.txns.length - recent.length, "earlier one")}</p>}
-          </section>
-        </div>
-
-        <footer className="sheet-footer">
-          <div className="rule-preview" aria-live="polite">
-            {rule ? (
-              <span className="muted">
-                {rule.label} · {CADENCES[cadence].label.toLowerCase()}
-                {endedOn && shown ? ` · ${formatDate(shown.first)} – ${formatDate(endedOn)}` : ""} · <strong>{shown?.txns.length ?? 0}</strong> charges
-              </span>
-            ) : (
-              <span>
-                Marks <strong>{shown?.txns.length ?? 0}</strong> charges already in{endedOn ? "" : ", and the next ones"}
-              </span>
+                </span>
+              </div>
+            ))}
+            {shown && shown.txns.length > recent.length && (
+              <div className="ts-list-row ts-more muted">
+                <span className="ts-text">and {plural(shown.txns.length - recent.length, "earlier one")}</span>
+              </div>
             )}
           </div>
-          <button type="button" className="btn-primary" disabled={!edited || !shown} onClick={() => onSave(settings)} data-testid="recurring-save">
-            {rule ? (edited ? "Save" : "No changes") : "Mark recurring"}
-          </button>
+
           {rule && (
-            <button type="button" className="btn-quiet btn-danger" onClick={() => (confirmRemove ? onRemove() : setConfirmRemove(true))}>
-              {confirmRemove ? "Tap again to stop marking it" : "Not recurring"}
-            </button>
+            <div className="ts-actions">
+              <button type="button" className={`ts-action ts-danger${confirmRemove ? " confirm" : ""}`} onClick={() => (confirmRemove ? onRemove() : setConfirmRemove(true))} data-testid="recurring-remove">
+                <span className="ts-text">{confirmRemove ? "Tap again to stop marking it" : "Not recurring"}</span>
+              </button>
+            </div>
           )}
-        </footer>
+        </div>
+
+        {edited && (
+          <footer className="sheet-footer ts-footer">
+            <p className="ts-scope-text">
+              {rule ? (
+                <>
+                  {CADENCES[cadence].label}
+                  {endedOn && shown ? `, ${formatDate(shown.first)} – ${formatDate(endedOn)}` : ""} · <strong>{shown?.txns.length ?? 0}</strong> charges
+                </>
+              ) : (
+                <>
+                  Marks <strong>{shown?.txns.length ?? 0}</strong> charges already in{endedOn ? "" : ", and the next ones"}
+                </>
+              )}
+            </p>
+            <button type="button" className="btn-primary ts-primary" disabled={!shown} onClick={() => onSave(settings)} data-testid="recurring-save">
+              <span className="ts-text">{rule ? "Save" : "Mark recurring"}</span>
+            </button>
+          </footer>
+        )}
       </div>
     </div>
   );
@@ -796,13 +766,26 @@ export function RecurringToggle({ rule, charges, merchantKey, label, today, valu
         ? `${plural(count, "charge")} so far`
         : "Too uneven to spot";
   return (
-    <div className="ts-detail ts-recurring" data-testid="recurring-row">
+    <div className="ts-detail ts-recurring" data-testid="recurring-detail">
       <dt>
         <label htmlFor="ts-recurring">Recurring</label>
       </dt>
       <dd>
         <span className="ts-gift">
-          <span className="muted">{status}</span>
+          {value ? (
+            <span className="ts-select">
+              <select value={value} onChange={(e) => onChange(e.target.value as Cadence)} aria-label="How often" data-testid="recurring-cadence">
+                {CADENCE_KEYS.map((c) => (
+                  <option key={c} value={c}>
+                    {CADENCES[c].label}
+                  </option>
+                ))}
+              </select>
+              <Icon d={CHEVRON} size={12} className="ts-select-chevron" />
+            </span>
+          ) : (
+            <span className="muted">{status}</span>
+          )}
           <input
             id="ts-recurring"
             type="checkbox"
@@ -813,22 +796,11 @@ export function RecurringToggle({ rule, charges, merchantKey, label, today, valu
             data-testid="recurring-toggle"
           />
         </span>
-        {value && (
-          <>
-            <div className="rec-cadences ts-rec-cadences" role="radiogroup" aria-label="How often">
-              {CADENCE_KEYS.map((c) => (
-                <button key={c} type="button" role="radio" aria-checked={value === c} className={`chip${value === c ? " selected" : ""}`} onClick={() => onChange(c)}>
-                  {CADENCES[c].label}
-                </button>
-              ))}
-            </div>
-            {series && (
-              <p className="ts-rec-note">
-                Every {label} charge, this one and each new one · <strong>≈{formatMoneyShort(series.perMonth)}/mo</strong>
-                {rule?.endedOn ? <> · ended {formatDate(rule.endedOn)}</> : <> · next ≈ {formatDate(series.next)}</>}
-              </p>
-            )}
-          </>
+        {value && series && (
+          <span className="ts-detail-note">
+            Marks every {label} charge · <strong>≈{formatMoneyShort(series.perMonth)}/mo</strong>
+            {rule?.endedOn ? <> · ended {formatDate(rule.endedOn)}</> : <> · next ≈ {formatDate(series.next)}</>}
+          </span>
         )}
       </dd>
     </div>
