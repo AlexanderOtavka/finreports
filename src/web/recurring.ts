@@ -49,8 +49,8 @@ export interface RecurringSeries {
 }
 
 const DAY = 86_400_000;
-const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
-const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + Math.round(n) * DAY).toISOString().slice(0, 10);
+export const days = (a: string, b: string) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / DAY);
+export const addDays = (iso: string, n: number) => new Date(Date.parse(`${iso}T00:00:00Z`) + Math.round(n) * DAY).toISOString().slice(0, 10);
 /** `n` months after `iso`, on the same day, or the month's last day if it is shorter (Jan 31 → Feb 28). */
 const addMonths = (iso: string, n: number) => {
   const [y, m, d] = iso.split("-").map(Number) as [number, number, number];
@@ -58,7 +58,7 @@ const addMonths = (iso: string, n: number) => {
   return new Date(Date.UTC(y, m - 1 + n, Math.min(d, last))).toISOString().slice(0, 10);
 };
 /** The `n`th charge due after one on `last`, at `cadence`. */
-const dueAfter = (last: string, cadence: Cadence, n = 1) => {
+export const dueAfter = (last: string, cadence: Cadence, n = 1) => {
   const c = CADENCES[cadence];
   return c.months ? addMonths(last, c.months * n) : addDays(last, c.days * n);
 };
@@ -104,7 +104,7 @@ export function paymentsOf(charges: readonly TxnDto[], cadence: Cadence): Paymen
 }
 
 /** A charge that counts: money out to a merchant, not a transfer, not a gift (which would give it away). */
-const isCharge = (t: TxnDto) => t.type === "withdrawal" && t.amount < 0 && !t.gift && !t.pending;
+export const isCharge = (t: TxnDto) => t.type === "withdrawal" && t.amount < 0 && !t.gift && !t.pending;
 
 /** How sure a detection has to be to be suggested. */
 export const SUGGEST_AT = 0.6;
@@ -201,80 +201,258 @@ export function seriesOf(key: string, all: TxnDto[], today: string, force?: Cade
   };
 }
 
+/** The cadence that `charges`' dates fit best: their usual gap, rounded to a cadence. Monthly with too few to tell. */
+export function guessCadence(charges: readonly TxnDto[]): Cadence {
+  const dates = [...new Set(charges.map((t) => t.date))].sort();
+  if (dates.length < 2) return "monthly";
+  const gap = median(dates.slice(1).map((d, i) => days(dates[i]!, d)));
+  const fit = (c: Cadence) => Math.abs(Math.log(gap / CADENCES[c].days));
+  return (Object.keys(CADENCES) as Cadence[]).reduce((best, c) => (fit(c) < fit(best) ? c : best));
+}
+
 // --- Rules (prototype: kept in this browser) -----------------------------------------------
 
 export interface RecurringRule {
   id: string;
   /** Matches transactions with this merchant key. */
   merchantKey: string;
+  /** Other merchant keys the same bill has come under since: the merchant was renamed. */
+  aliases?: string[];
   label: string;
   cadence: Cadence;
   createdAt: string;
+  /** The day of its last charge: the bill ended. Charges after it are not recurring. */
+  endedOn?: string | null;
+  /**
+   * Marks only charges within `AMOUNT_BAND` of this: a merchant that bills a membership and
+   * also sells one-offs. Null marks any amount.
+   */
+  amount?: number | null;
+  /** Marked by hand, not from a suggestion. */
+  manual?: boolean;
+}
+
+/** What a rule's settings can change, in its sheet. */
+export interface RecurringSettings {
+  cadence: Cadence;
+  endedOn: string | null;
+  amount: number | null;
+}
+
+/** How far a charge may stray from a rule's amount and still be the bill. */
+export const AMOUNT_BAND = 0.25;
+
+export const ruleKeys = (rule: Pick<RecurringRule, "merchantKey" | "aliases">) => [rule.merchantKey, ...(rule.aliases ?? [])];
+
+/** Every merchant key a rule matches, to the rule. */
+export const ruleIndex = (rules: readonly RecurringRule[]): Map<string, RecurringRule> => new Map(rules.flatMap((r) => ruleKeys(r).map((k) => [k, r] as const)));
+
+/** Whether a rule (or its settings in the sheet) marks `t`, a charge from one of its merchants. */
+export const markedBy = (rule: Pick<RecurringRule, "endedOn" | "amount">, t: TxnDto) =>
+  t.type === "withdrawal" &&
+  t.amount < 0 &&
+  !t.gift &&
+  (!rule.endedOn || t.date <= rule.endedOn) &&
+  (!rule.amount || Math.abs(-t.amount - rule.amount) <= rule.amount * AMOUNT_BAND);
+
+/** Whether `t` is a charge a recurring rule marks. */
+/** Pending ones count: the report's totals count them too, and the posted one replaces it. */
+export const marks = (rules: ReadonlyMap<string, RecurringRule>, t: TxnDto) => {
+  const rule = rules.get(t.merchantKey);
+  return rule !== undefined && markedBy(rule, t);
+};
+
+/** `txns`' posted charges from the rule's merchants: all of them, whatever the rule's end and amount. */
+export const chargesOf = (rule: Pick<RecurringRule, "merchantKey" | "aliases">, txns: readonly TxnDto[]) => {
+  const keys = new Set(ruleKeys(rule));
+  return txns.filter((t) => keys.has(t.merchantKey) && t.type === "withdrawal" && t.amount < 0 && !t.pending && !t.gift);
+};
+
+/** The charges a rule marks (with `settings` in place of its own, for the sheet), as a series at its cadence. */
+export function seriesForRule(rule: RecurringRule, charges: readonly TxnDto[], today: string, settings?: RecurringSettings): RecurringSeries | null {
+  const s = settings ?? { cadence: rule.cadence, endedOn: rule.endedOn ?? null, amount: rule.amount ?? null };
+  const series = seriesOf(rule.merchantKey, charges.filter((t) => markedBy(s, t)), today, s.cadence);
+  return series && { ...series, label: rule.label };
 }
 
 const STORE = "finreports:recurring-rules";
+const CHECKS = "finreports:recurring-checks";
 
-function load(): RecurringRule[] {
+function load<T>(key: string, fallback: T, ok: (v: unknown) => boolean): T {
   try {
-    const raw = localStorage.getItem(STORE);
-    const parsed: unknown = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? (parsed as RecurringRule[]) : [];
+    const raw = localStorage.getItem(key);
+    const parsed: unknown = raw ? JSON.parse(raw) : fallback;
+    return ok(parsed) ? (parsed as T) : fallback;
   } catch {
-    return [];
+    return fallback;
+  }
+}
+function keep(key: string, value: unknown) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Private window: it lasts as long as the page.
   }
 }
 
 /** The recurring rules, and setters that keep them in this browser. */
 export function useRecurringRules() {
-  const [rules, setRules] = useState<RecurringRule[]>(load);
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORE, JSON.stringify(rules));
-    } catch {
-      // Private window: the rules last as long as the page.
-    }
-  }, [rules]);
+  const [rules, setRules] = useState<RecurringRule[]>(() => load(STORE, [], Array.isArray));
+  useEffect(() => keep(STORE, rules), [rules]);
+  /** Makes a rule for the merchant, or changes the one that matches it already. */
   const save = useCallback((rule: Omit<RecurringRule, "id" | "createdAt">) => {
     setRules((rs) => {
-      const existing = rs.find((r) => r.merchantKey === rule.merchantKey);
-      if (existing) return rs.map((r) => (r === existing ? { ...r, ...rule } : r));
+      const existing = rs.find((r) => ruleKeys(r).includes(rule.merchantKey));
+      if (existing) return rs.map((r) => (r === existing ? { ...r, ...rule, merchantKey: r.merchantKey, aliases: r.aliases } : r));
       return [{ ...rule, id: `rec-${Date.now().toString(36)}`, createdAt: new Date().toISOString() }, ...rs];
     });
   }, []);
-  const remove = useCallback((merchantKey: string) => setRules((rs) => rs.filter((r) => r.merchantKey !== merchantKey)), []);
-  return { rules, save, remove };
+  const update = useCallback((id: string, patch: Partial<Omit<RecurringRule, "id">>) => setRules((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r))), []);
+  const remove = useCallback((id: string) => setRules((rs) => rs.filter((r) => r.id !== id)), []);
+  /** Stops marking the merchant: the rule made for it (as an alias, it stays). */
+  const removeKey = useCallback((merchantKey: string) => setRules((rs) => rs.filter((r) => r.merchantKey !== merchantKey)), []);
+  return { rules, save, update, remove, removeKey };
 }
 
-/** Whether `t` is a charge a recurring rule marks. */
-/** Pending ones count: the report's totals count them too, and the posted one replaces it. */
-export const marks = (rules: ReadonlyMap<string, RecurringRule>, t: TxnDto) =>
-  t.type === "withdrawal" && t.amount < 0 && !t.gift && rules.has(t.merchantKey);
+// --- Check-ins: the few questions that keep the rules true ----------------------------------
+
+/**
+ * A question about a recurring charge, answered with a tap:
+ *
+ * - overdue: a marked bill with no charge for well over a cycle. Ended, or still going?
+ * - renamed: an overdue bill, and a new merchant that started charging the same amount just as
+ *   it stopped. The same bill under a new name?
+ * - restarted: a bill marked ended has charged again. Started again?
+ * - maybe: a merchant charging about once a cycle, too unevenly for the detector. Recurring?
+ */
+export type CheckIn =
+  | { kind: "overdue"; id: string; rule: RecurringRule; series: RecurringSeries }
+  | { kind: "renamed"; id: string; rule: RecurringRule; series: RecurringSeries; to: RecurringSeries }
+  | { kind: "restarted"; id: string; rule: RecurringRule; charge: TxnDto }
+  | { kind: "maybe"; id: string; series: RecurringSeries };
+
+/** Answers to check-ins: the id, to the day it may ask again ("9999-12-31": never). */
+export type CheckAnswers = Readonly<Record<string, string>>;
+export const NEVER = "9999-12-31";
+
+/** The check-ins answered in this browser, and setters that keep them. */
+export function useCheckAnswers() {
+  const [answers, setAnswers] = useState<Record<string, string>>(() => load(CHECKS, {}, (v) => typeof v === "object" && v !== null && !Array.isArray(v)));
+  useEffect(() => keep(CHECKS, answers), [answers]);
+  const answer = useCallback((id: string, until = NEVER) => setAnswers((a) => ({ ...a, [id]: until })), []);
+  const unanswer = useCallback((id: string) => setAnswers(({ [id]: _, ...rest }) => rest), []);
+  return { answers, answer, unanswer };
+}
+
+/** "Still going": ask again once another charge is overdue, a cycle from now. */
+export const snoozeUntil = (cadence: Cadence, today: string) => addDays(today, Math.ceil(CADENCES[cadence].days));
+
+/** The most "maybe"s to ask about at once: the rest wait for those to be answered. */
+const MAYBES = 3;
+
+/**
+ * A merchant whose charges come about once a month (or two, or three), every time, but too
+ * unevenly to be suggested: a dog walker, a cleaner who comes when asked. Six charges at
+ * least, averaging within a quarter of a cycle apart, none closer than a third of one or
+ * further than two, gaps that don't stray far from their mean (a habit's come in clumps and
+ * droughts), and amounts within about half of the usual. A shop visited about monthly can
+ * pass too: a "No" keeps it from asking again.
+ */
+function maybeSeries(key: string, charges: TxnDto[], today: string): RecurringSeries | null {
+  const dates = [...new Set(charges.map((t) => t.date))].sort();
+  if (dates.length < 6) return null;
+  const cadence = guessCadence(charges);
+  const period = CADENCES[cadence].days;
+  if (period < 28 || period > 100) return null;
+  const gaps = dates.slice(1).map((d, i) => days(dates[i]!, d));
+  const mean = gaps.reduce((s, g) => s + g, 0) / gaps.length;
+  if (Math.abs(Math.log(mean / period)) > Math.log(1.25)) return null;
+  const sd = Math.sqrt(gaps.reduce((s, g) => s + (g - mean) ** 2, 0) / gaps.length);
+  if (sd / mean > 0.4 || Math.max(...gaps) > period * 2.2 || Math.min(...gaps) < period * 0.3) return null;
+  const s = seriesOf(key, charges, today, cadence);
+  if (!s || s.lapsed) return null;
+  const deviations = s.payments.map((p) => Math.abs(p.amount - s.typical) / s.typical).sort((a, b) => a - b);
+  if (deviations.at(-2)! > 0.6) return null;
+  return s;
+}
+
+/** Two charges at least, about a cycle apart: a bill, not a one-off at the same price. */
+function steady(charges: readonly TxnDto[], cadence: Cadence): boolean {
+  const dates = [...new Set(charges.map((t) => t.date))].sort();
+  if (dates.length < 2) return false;
+  const gap = median(dates.slice(1).map((d, i) => days(dates[i]!, d)));
+  return Math.abs(Math.log(gap / CADENCES[cadence].days)) <= Math.log(1.35);
+}
+
+/**
+ * The questions worth asking now, the most pressing first. `exclude`: merchant keys already
+ * suggested (they need no question). A question answered waits until its `answers` date.
+ */
+export function checkIns(txns: readonly TxnDto[], rules: readonly RecurringRule[], today: string, answers: CheckAnswers, exclude: ReadonlySet<string> = new Set()): CheckIn[] {
+  const open = (id: string) => !answers[id] || answers[id]! <= today;
+  const byKey = new Map<string, TxnDto[]>();
+  for (const t of txns) if (isCharge(t)) (byKey.get(t.merchantKey) ?? byKey.set(t.merchantKey, []).get(t.merchantKey)!).push(t);
+  const index = ruleIndex(rules);
+  const out: CheckIn[] = [];
+  const later: CheckIn[] = [];
+
+  for (const rule of rules) {
+    const all = ruleKeys(rule).flatMap((k) => byKey.get(k) ?? []);
+    if (rule.endedOn) {
+      const after = all.filter((t) => t.date > rule.endedOn! && markedBy({ amount: rule.amount }, t)).sort((a, b) => (a.date < b.date ? -1 : 1))[0];
+      const id = `restarted:${rule.id}@${after?.date}`;
+      if (after && open(id)) later.push({ kind: "restarted", id, rule, charge: after });
+      continue;
+    }
+    const series = seriesForRule(rule, all, today);
+    if (!series?.lapsed) continue;
+    // A new merchant that started just as this one stopped, at its usual amount (within 10%).
+    const until = dueAfter(series.last, rule.cadence, 3);
+    const renamed = [...byKey]
+      .filter(([k, cs]) => !index.has(k) && open(`renamed:${rule.id}>${k}`) && cs.every((t) => t.date > series.last) && cs.some((t) => t.date <= until) && steady(cs, rule.cadence))
+      .map(([k, cs]) => seriesOf(k, cs, today, rule.cadence)!)
+      .filter((to) => Math.abs(to.typical - series.typical) <= series.typical * 0.1)
+      .sort((a, b) => (a.first < b.first ? -1 : 1))[0];
+    if (renamed) out.push({ kind: "renamed", id: `renamed:${rule.id}>${renamed.key}`, rule, series, to: renamed });
+    else if (open(`overdue:${rule.id}@${series.last}`)) out.push({ kind: "overdue", id: `overdue:${rule.id}@${series.last}`, rule, series });
+  }
+
+  const maybes: CheckIn[] = [];
+  for (const [key, charges] of byKey) {
+    if (index.has(key) || exclude.has(key) || !open(`maybe:${key}`)) continue;
+    const s = maybeSeries(key, charges, today);
+    if (s) maybes.push({ kind: "maybe", id: `maybe:${key}`, series: s });
+  }
+  maybes.sort((a, b) => (b as { series: RecurringSeries }).series.perMonth - (a as { series: RecurringSeries }).series.perMonth);
+  return [...out.sort((a, b) => (b as { series: RecurringSeries }).series.perMonth - (a as { series: RecurringSeries }).series.perMonth), ...later, ...maybes.slice(0, MAYBES)];
+}
 
 /**
  * What the marked charges still due this month (the one `today` is in) should come to: for each
  * rule, its next charges at its cadence from the last one in `history` (the report's selection,
  * not limited to its range: a rule's charges outside the drill path or accounts don't count),
  * each at its usual payment (a split one in full). A charge due earlier this month that has not come yet is late, not
- * skipped: it counts. A rule that has lapsed expects nothing. Pending charges have landed.
+ * skipped: it counts. A rule that has lapsed, or ended, expects nothing. Pending charges have landed.
  */
 export function stillDueThisMonth(history: readonly TxnDto[], rules: ReadonlyMap<string, RecurringRule>, today: string): number {
   const monthStart = `${today.slice(0, 8)}01`;
   const [y, m] = today.split("-").map(Number) as [number, number];
   const monthEnd = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
-  const byKey = new Map<string, TxnDto[]>();
+  const byRule = new Map<RecurringRule, TxnDto[]>();
   for (const t of history) {
     if (!marks(rules, t) || t.date > today) continue;
-    (byKey.get(t.merchantKey) ?? byKey.set(t.merchantKey, []).get(t.merchantKey)!).push(t);
+    const rule = rules.get(t.merchantKey)!;
+    (byRule.get(rule) ?? byRule.set(rule, []).get(rule)!).push(t);
   }
   let total = 0;
-  for (const [key, charges] of byKey) {
-    const s = seriesOf(key, charges, today, rules.get(key)!.cadence);
+  for (const [rule, charges] of byRule) {
+    if (rule.endedOn) continue;
+    const s = seriesOf(rule.merchantKey, charges, today, rule.cadence);
     if (!s || s.lapsed) continue;
     for (let n = 1, due = s.next; due <= monthEnd; due = dueAfter(s.last, s.cadence, ++n)) if (due >= monthStart) total += s.typical;
   }
   return Math.round(total * 100) / 100;
 }
-
 // --- What the reports show -----------------------------------------------------------------
 
 export interface RecurringSpend {
@@ -310,36 +488,41 @@ export function recurringSpend(
   to: string,
 ): RecurringSpend[] {
   const span = days(from, to) + 1;
-  const inRange = new Map<string, TxnDto[]>();
-  for (const t of txns) if (marks(rules, t)) (inRange.get(t.merchantKey) ?? inRange.set(t.merchantKey, []).get(t.merchantKey)!).push(t);
-  const by = new Map<string, { count: number; total: number; paid: number; usual?: number }>();
-  for (const [key, charges] of inRange) {
-    const cadence = rules.get(key)!.cadence;
+  const inRange = new Map<RecurringRule, TxnDto[]>();
+  for (const t of txns) {
+    if (!marks(rules, t)) continue;
+    const rule = rules.get(t.merchantKey)!;
+    (inRange.get(rule) ?? inRange.set(rule, []).get(rule)!).push(t);
+  }
+  const by = new Map<RecurringRule, { count: number; total: number; paid: number; usual?: number }>();
+  for (const [rule, charges] of inRange) {
     // A payment begun before the range (the rent on the 31st, the utilities on the 3rd) is not
     // one of the range's: its rest would pass for a whole, small payment.
-    const lookback = addDays(from, -splitWithin(cadence));
-    const earlier = history.filter((t) => t.merchantKey === key && marks(rules, t) && t.date < from && t.date >= lookback);
-    const payments = paymentsOf([...earlier, ...charges], cadence).filter((p) => p.date >= from);
+    const lookback = addDays(from, -splitWithin(rule.cadence));
+    const earlier = history.filter((t) => t.date < from && t.date >= lookback && marks(rules, t) && rules.get(t.merchantKey) === rule);
+    const payments = paymentsOf([...earlier, ...charges], rule.cadence).filter((p) => p.date >= from);
     if (payments.length === 0) continue; // only the rest of one: as if none came, below
-    by.set(key, {
+    by.set(rule, {
       count: payments.length,
       total: charges.reduce((s, t) => s - t.amount, 0),
       paid: payments.reduce((s, p) => s + p.amount, 0),
     });
   }
-  const before = new Map<string, TxnDto[]>();
+  const before = new Map<RecurringRule, TxnDto[]>();
   for (const t of history) {
     // All of it, up to the range's end: the rest of a payment begun before the range is part of it.
-    if (!marks(rules, t) || by.has(t.merchantKey) || t.date > to) continue;
-    (before.get(t.merchantKey) ?? before.set(t.merchantKey, []).get(t.merchantKey)!).push(t);
+    if (!marks(rules, t) || t.date > to) continue;
+    const rule = rules.get(t.merchantKey)!;
+    if (by.has(rule)) continue;
+    (before.get(rule) ?? before.set(rule, []).get(rule)!).push(t);
   }
-  for (const [key, charges] of before) {
-    const s = seriesOf(key, charges, to, rules.get(key)!.cadence);
-    if (s && !s.lapsed && s.next > to) by.set(key, { count: 0, total: (inRange.get(key) ?? []).reduce((sum, t) => sum - t.amount, 0), paid: 0, usual: s.typical });
+  for (const [rule, charges] of before) {
+    if (rule.endedOn) continue;
+    const s = seriesOf(rule.merchantKey, charges, to, rule.cadence);
+    if (s && !s.lapsed && s.next > to) by.set(rule, { count: 0, total: (inRange.get(rule) ?? []).reduce((sum, t) => sum - t.amount, 0), paid: 0, usual: s.typical });
   }
   return [...by]
-    .map(([key, g]) => {
-      const rule = rules.get(key)!;
+    .map(([rule, g]) => {
       // Per payment, not per charge: a rent paid in two in some months is not a cheaper rent.
       const perCharge = g.usual ?? (g.count > 0 ? g.paid / g.count : 0);
       const cadence = CADENCES[rule.cadence];

@@ -6,15 +6,17 @@ import { formatDate, formatMoney, formatRange } from "../format.js";
 import { ruleCounts } from "../ledger.js";
 import { describePredicate, giftRuleWhen, ruleTitle } from "../rules-text.js";
 import { amountForms, dateForms, parseQuery, Search, type HiddenField } from "../search.js";
-import { Amount, confidenceLabel } from "./builder-parts.js";
+import { ArrowIcon, Amount, confidenceLabel } from "./builder-parts.js";
 import { GiftIcon, GiftSheet } from "./GiftSheet.js";
-import { RecurringSection, RecurringSheet, type RecurringSubject } from "./Recurring.js";
-import type { Cadence, RecurringRule, RecurringSeries } from "../recurring.js";
+import { RecurringFlow, RecurringSection, type CheckAnswer, type MarkedRule, type RecurringStart } from "./Recurring.js";
+import type { CheckIn, RecurringRule, RecurringSeries, RecurringSettings } from "../recurring.js";
 import { RuleSheet, type SheetSubject } from "./RuleSheet.js";
 import { Hl, SearchIcon } from "./search-parts.js";
 
 interface Props {
   categories: CategoryTree;
+  /** The chart's color for a top-level category. */
+  categoryColor?(topId: string): string | null;
   /** As shown: the server's, with the changes still on their way. */
   txns: TxnDto[] | null;
   rules: RuleDto[] | null;
@@ -30,10 +32,16 @@ interface Props {
   onDelete(id: number): void;
   recurring: {
     suggestions: RecurringSeries[];
-    marked: Array<{ rule: RecurringRule; series: RecurringSeries | null }>;
+    marked: MarkedRule[];
+    checks: CheckIn[];
     today: string;
-    onSave(series: RecurringSeries, cadence: Cadence): void;
-    onRemove(merchantKey: string): void;
+    /** Every transaction, for the merchant picker. */
+    txns: readonly TxnDto[];
+    /** Merchant keys a rule marks. */
+    index: ReadonlyMap<string, RecurringRule>;
+    onSave(series: RecurringSeries, settings: RecurringSettings, manual: boolean): void;
+    onRemove(rule: RecurringRule): void;
+    onAnswer(check: CheckIn, answer: Exclude<CheckAnswer, "other">): void;
   };
 }
 
@@ -100,8 +108,8 @@ function ruleShown(r: RuleItem, categories: CategoryTree): string[] {
  * category, grouped by description, each with the merchant it looks most like), then the rules
  * there are. Making a rule from a group sends the group down into the rules.
  */
-export function RulesBuilder({ categories, txns, rules, builder, error, onRetry, keyOf, onCreate, onUpdate, onDelete, recurring }: Props) {
-  const [rec, setRec] = useState<RecurringSubject | null>(null);
+export function RulesBuilder({ categories, categoryColor, txns, rules, builder, error, onRetry, keyOf, onCreate, onUpdate, onDelete, recurring }: Props) {
+  const [rec, setRec] = useState<RecurringStart | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
   /** How many groups to draw; null for the default (the top few in "All", a page otherwise). */
   const [limit, setLimit] = useState<number | null>(null);
@@ -301,7 +309,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
     { id: "all", label: "All" },
     { id: "merchant", label: "No merchant", n: sum("merchant") },
     { id: "category", label: "No category", n: sum("category") },
-    { id: "recurring", label: "Recurring", n: recurring.suggestions.length + recurring.marked.length },
+    { id: "recurring", label: "Recurring", n: recurring.checks.length + recurring.suggestions.length + recurring.marked.length },
     { id: "rules", label: "Rules", n: items.length },
   ];
   const showGroups = view !== "rules" && view !== "recurring";
@@ -422,7 +430,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
                       </span>
                       {best ? (
                         <span className="builder-match" data-testid="builder-match">
-                          <span className="builder-arrow" aria-hidden="true">→</span>
+                          <ArrowIcon />
                           <strong>
                             <Hl text={best.merchant} terms={terms} />
                           </strong>
@@ -430,9 +438,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
                             {" · "}
                             <Hl text={categories.name(best.categoryId)} terms={terms} />
                           </span>
-                          <span className={`confidence confidence-${confidenceLabel(best.confidence)}`} title="How sure the match is">
-                            {Math.round(best.confidence * 100)}%
-                          </span>
+                          <span className={`confidence confidence-${confidenceLabel(best.confidence)}`} title="How sure the match is"><span className="ts-text">{Math.round(best.confidence * 100)}%</span></span>
                         </span>
                       ) : (
                         <span className="builder-match muted">No match: name it</span>
@@ -474,8 +480,13 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
           suggestions={recurring.suggestions}
           marked={recurring.marked}
           today={recurring.today}
+          checks={recurring.checks}
           collapsed={view === "all"}
-          onOpen={setRec}
+          onOpen={(rule, series) => setRec({ kind: "edit", rule, series })}
+          onAdd={() => setRec({ kind: "add" })}
+          onAnswer={(check, answer) =>
+            answer === "other" ? check.kind === "maybe" && setRec({ kind: "edit", rule: null, series: check.series, manual: true }) : recurring.onAnswer(check, answer)
+          }
         />
       )}
 
@@ -536,7 +547,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
                             )}
                           </span>
                           <span className="builder-match">
-                            <span className="builder-arrow" aria-hidden="true">→</span>
+                            <ArrowIcon />
                             {then.gift && <Hl text="Hides the merchant" terms={terms} />}
                             {then.merchant && (
                               <strong>
@@ -577,7 +588,7 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
         <RuleSheet
           subject={open}
           categories={categories}
-          uiContext={UI_CONTEXT}
+          categoryColor={categoryColor}
           applied={applied}
           onClose={close}
           onSaveRule={saveRule}
@@ -586,16 +597,18 @@ export function RulesBuilder({ categories, txns, rules, builder, error, onRetry,
       )}
 
       {rec && (
-        <RecurringSheet
-          subject={rec}
+        <RecurringFlow
+          start={rec}
+          txns={recurring.txns}
+          marked={recurring.index}
           today={recurring.today}
           onClose={() => setRec(null)}
-          onSave={(cadence) => {
-            recurring.onSave(rec.series, cadence);
+          onSave={(series, settings, manual) => {
+            recurring.onSave(series, settings, manual);
             setRec(null);
           }}
-          onRemove={() => {
-            recurring.onRemove(rec.series.key);
+          onRemove={(rule) => {
+            recurring.onRemove(rule);
             setRec(null);
           }}
         />
