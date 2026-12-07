@@ -2,7 +2,7 @@
 /**
  * Headless-browser smoke test of the real server: BACKEND=sample, a throwaway PostgreSQL,
  * the dev auth bypass, and Chromium driven by playwright-core, at a phone and a desktop
- * viewport. It walks the whole flow (load → search the transactions, by amount too → tap a slice →
+ * viewport. It walks the whole flow (load → search the chart and transactions, by amount too → tap a slice →
  * subcategories and filtered list → tap a subcategory → open a transaction → recategorize →
  * "always" rule → preview → apply → chart and list update → decision log export → a merchant's
  * transactions from the sheet → the rules builder: a group, its proposed rule, saved) and fails
@@ -236,13 +236,21 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     };
     const urlParams = () => Object.fromEntries(new URL(page.url()).searchParams);
     const txnTexts = () => page.getByTestId("txn").allInnerTexts();
-    // The list filters a frame behind the typing; once it has caught up, the count is final.
+    // The search catches up a frame behind the typing; once it has, the count is final.
     const searched = async () => {
       await page.waitForFunction(() => {
-        const status = document.querySelector("[data-testid=txn-search-status]");
-        return status && status.getAttribute("data-query") === document.querySelector("[data-testid=txn-search]")?.value;
+        const status = document.querySelector("[data-testid=search-status]");
+        return status && status.getAttribute("data-query") === document.querySelector("[data-testid=search-input]")?.value;
       });
-      return Number((await page.getByTestId("txn-search-count").innerText()).replace(/,/g, ""));
+      return Number((await page.getByTestId("search-count").innerText()).replace(/,/g, ""));
+    };
+    /** The chart's rows, as their keys and exact values. */
+    const chartRows = () =>
+      page.getByTestId("ranked-row").evaluateAll((els) => els.map((el) => ({ key: el.getAttribute("data-key"), value: Number(el.getAttribute("data-value")) })));
+    /** The spending the list adds up to: what went out, less what came back. */
+    const listSpend = async () => {
+      const totals = page.getByTestId("txn-totals");
+      return Math.round((Number(await totals.getAttribute("data-out")) - Number(await totals.getAttribute("data-in"))) * 100) / 100;
     };
 
     // 1. Load: the donut and the ranked list render.
@@ -255,21 +263,40 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
       JSON.stringify(navLinks) === JSON.stringify([["Ledger", "/", null], ["Bank sync", "https://bank-sync.example.com/", "_blank"]]),
       `top bar shows the NAV_LINKS (${JSON.stringify(navLinks)})`,
     );
-    // The top bar is fixed across the top edge, opaque, and padded by the safe area: what keeps
-    // iOS's top-edge blur off an installed app.
-    const bar = await page.evaluate(() => {
-      const topbar = getComputedStyle(document.querySelector(".topbar"));
+    // Over the status bar, an opaque strip fixed across the top edge (what keeps iOS's top-edge
+    // blur off an installed app), as tall as the safe area; the navbar under it, padded by it.
+    const strip = await page.evaluate(() => {
+      const el = document.querySelector("[data-testid=safe-top]");
+      const style = getComputedStyle(el);
       return {
-        position: topbar.position,
-        background: topbar.backgroundColor,
-        top: document.querySelector(".topbar").getBoundingClientRect().top,
+        position: style.position,
+        background: style.backgroundColor,
+        top: el.getBoundingClientRect().top,
+        height: el.getBoundingClientRect().height,
         padding: getComputedStyle(document.querySelector(".navbar")).paddingTop,
       };
     });
     assert(
-      bar.position === "fixed" && bar.top === 0 && !/rgba\(.*, 0\)/.test(bar.background) && bar.padding === `${safeArea?.top ?? 0}px`,
-      `top bar fixed at the top edge, opaque, padded by the safe area (${JSON.stringify(bar)})`,
+      strip.position === "fixed" && strip.top === 0 && strip.height === (safeArea?.top ?? 0) && !/rgba\(.*, 0\)/.test(strip.background) && strip.padding === `${safeArea?.top ?? 0}px`,
+      `the status bar's strip fixed at the top edge, opaque, as tall as the safe area (${JSON.stringify(strip)})`,
     );
+    // Scrolled down, the navbar is gone, and the filters stay at the top: right under the tabs
+    // on a phone in the browser, under the status bar where the tabs are elsewhere.
+    await page.evaluate(() => window.scrollTo(0, 400));
+    await page.waitForTimeout(100);
+    const stuck = await page.evaluate(() => ({
+      navbar: document.querySelector(".topbar").getBoundingClientRect().bottom,
+      tabs: document.querySelector(".tabs").getBoundingClientRect().toJSON(),
+      controls: document.querySelector("[data-testid=controls]").getBoundingClientRect().top,
+    }));
+    const tabsOnTop = stuck.tabs.width > stuck.tabs.height && stuck.tabs.top < 200;
+    assert(stuck.navbar <= (safeArea?.top ?? 0), `the navbar scrolls away (${JSON.stringify(stuck)})`);
+    assert(
+      Math.abs(stuck.controls - (tabsOnTop ? stuck.tabs.bottom : (safeArea?.top ?? 0))) <= 1,
+      `the filters stay at the top, under the tabs if they are there (${JSON.stringify(stuck)})`,
+    );
+    await shot("scrolled");
+    await page.evaluate(() => window.scrollTo(0, 0));
     // A preset range is kept in the URL by name, not as dates.
     const opened = urlParams();
     assert(opened.range === "30d" && !opened.from && !opened.to, `opens on the last 30 days (${page.url()})`);
@@ -383,22 +410,41 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.unrouteAll();
     signedOut = false;
 
-    // 1b. Search the transactions: the icon opens a search bar; every word has to match some
-    //     field (merchant, date, category, amount, description, notes, tags…), and the matches
-    //     are highlighted.
-    const listTotal = Number((await page.locator(".section-title .muted").innerText()).replace(/\D/g, ""));
-    await page.getByTestId("txn-search-open").click();
-    await page.getByTestId("txn-search").waitFor();
-    assert(await page.getByTestId("txn-search").evaluate((el) => el === document.activeElement), "the search bar has focus");
+    // 1b. Search: the Search button opens into a box, with the range and the accounts; every word has to match some field
+    //     (merchant, date, category, amount, description, notes, tags…), and it narrows the
+    //     chart and the list together, with the matches highlighted.
+    const listTotal = Number((await page.getByTestId("txn-count").innerText()).replace(/\D/g, ""));
+    const allRows = await chartRows();
+    const beforeSearch = page.url();
+    await page.getByTestId("search-open").click();
+    await page.getByTestId("search-input").waitFor();
+    assert(await page.getByTestId("search-input").evaluate((el) => el === document.activeElement), "the search box has focus");
     await shot("search-open");
-    await page.getByTestId("txn-search").fill("trader");
+    await page.getByTestId("search-input").fill("trader");
     const traders = await searched();
     assert(traders > 5 && traders < listTotal, `"trader" narrows the list (${traders} of ${listTotal})`);
     assert((await txnTexts()).every((t) => t.includes("Trader Joe")), "every result is Trader Joe's");
     assert((await page.locator("[data-testid=txn] mark").first().innerText()).toLowerCase() === "trader", "the match is highlighted");
+    // And the chart: Trader Joe's is all groceries, so one category, worth what the list adds up to.
+    const traderRows = await chartRows();
+    assert(traderRows.length === 1 && traderRows[0].key === "food-and-drink", `the chart is only Food and Drink (${JSON.stringify(traderRows)})`);
+    assert(Math.abs(traderRows[0].value - (await listSpend())) < 0.01, `the chart's total is the matches' (${traderRows[0].value}, ${await listSpend()})`);
+    assert(urlParams().q === "trader", `the search is in the URL (${page.url()})`);
+    await shot("search-chart");
+    // It stays: through a reload, a report tab, and back.
+    await page.reload();
+    await page.getByTestId("search-input").waitFor();
+    assert((await page.getByTestId("search-input").inputValue()) === "trader" && (await searched()) === traders, "a reload keeps the search");
+    await page.getByTestId("report-monthly-trend").click();
+    await page.getByTestId("ranked-row").first().waitFor();
+    assert(urlParams().q === "trader" && (await page.getByTestId("search-input").inputValue()) === "trader", "a report tab keeps the search");
+    assert((await chartRows()).every((row) => row.key === "food-and-drink"), "the monthly chart is narrowed too");
+    await page.goBack();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("r") === "spending-by-category");
+    assert(urlParams().q === "trader" && (await searched()) === traders, "the back button keeps the search");
     // A merchant and a month (the oldest, a whole one): both have to match.
     const mon = (await page.locator(".txn-date").last().innerText()).slice(0, 3);
-    await page.getByTestId("txn-search").fill(`trader ${mon.toLowerCase()}`);
+    await page.getByTestId("search-input").fill(`trader ${mon.toLowerCase()}`);
     const tradersInMonth = await searched();
     assert(tradersInMonth > 0 && tradersInMonth < traders, `"trader ${mon}" narrows it further (${tradersInMonth})`);
     const days = await page.locator(".txn-date").allInnerTexts();
@@ -409,29 +455,35 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     const cents = amounts.reduce((sum, a) => sum + (a.startsWith("+") ? 1 : -1) * Math.round(Number(a.replace(/[^\d.]/g, "")) * 100), 0);
     const net = Number(await page.getByTestId("txn-totals").getAttribute("data-net"));
     assert(amounts.length === tradersInMonth && Math.round(net * 100) === cents, `the net is the matches' sum (${net}, ${cents / 100})`);
+    assert(Math.abs((await chartRows())[0].value - (await listSpend())) < 0.01, "the chart is that month's Trader Joe's");
     await shot("search-compound", { fullPage: true });
     // An amount comparison: `trader >$100` is the big Trader Joe's runs, in or out.
-    await page.getByTestId("txn-search").fill("trader >$100");
+    await page.getByTestId("search-input").fill("trader >$100");
     const bigTraders = await searched();
     assert(bigTraders > 0 && bigTraders < traders, `"trader >$100" narrows "trader" (${bigTraders})`);
     const big = await page.locator("[data-testid=txn] .txn-amount").allInnerTexts();
     assert(big.every((a) => Number(a.replace(/[^\d.]/g, "")) > 100), `all over $100 (${big})`);
     await shot("search-amount", { fullPage: true });
     // Two of them make a range.
-    await page.getByTestId("txn-search").fill("> 20 <= 30");
+    await page.getByTestId("search-input").fill("> 20 <= 30");
     assert((await searched()) > 0, "a range of amounts matches");
     const mid = await page.locator("[data-testid=txn] .txn-amount").allInnerTexts();
     assert(mid.every((a) => Number(a.replace(/[^\d.]/g, "")) > 20 && Number(a.replace(/[^\d.]/g, "")) <= 30), `all in ($20, $30] (${mid})`);
     await shot("search-amount-range", { fullPage: true });
     // A word the row does not show (the cat's name, in the vet visits' notes): the field it is
     // in is shown under the row.
-    await page.getByTestId("txn-search").fill("miso");
+    await page.getByTestId("search-input").fill("miso");
     assert((await searched()) > 0, "notes are searchable");
     const hits = await page.getByTestId("txn-hit").allInnerTexts();
     assert(hits.length > 0 && hits.every((h) => h.startsWith("Notes") && h.includes("Miso")), `the matching note is shown (${hits})`);
     await shot("search-hidden-field", { fullPage: true });
-    await page.getByTestId("txn-search").press("Escape");
-    await page.getByTestId("txn-search-open").waitFor();
+    // One tap on × clears it all: the bar, the URL, and the whole chart again.
+    await page.getByTestId("search-clear").click();
+    await page.getByTestId("search-box").waitFor({ state: "detached" });
+    await page.getByTestId("search-open").waitFor();
+    assert(page.url() === beforeSearch, `no search in the URL (${page.url()})`);
+    // The chart follows the (deferred) query a frame behind.
+    await waitFor(async () => JSON.stringify(await chartRows()) === JSON.stringify(allRows), "the chart to be whole again", 5_000);
     await page.evaluate(() => window.scrollTo(0, 0));
 
     // 2. Tap the Transportation slice: subcategories and a filtered list.
@@ -582,8 +634,8 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
 
     // 10b. Back to all the restaurants (tap the selected merchant again), and open a transaction
     //      from one of them: Plaid's website and location for the merchant. Tap "Filter to
-    //      merchant": the sheet closes and the list below the chart searches for that merchant. The
-    //      chart, its drill path and the range stay as they were.
+    //      merchant": the sheet closes, and the chart and the list are searched for that merchant,
+    //      within the drill path and range, which stay as they were.
     await top.click();
     await page.waitForFunction(() => !document.querySelector("[data-testid=ranked-row].selected"));
     // A sit-down restaurant: Plaid has where it is. Its showing up means the list has reloaded.
@@ -594,7 +646,7 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await other.waitFor();
     const restaurantsUrl = page.url();
     const restaurantsRows = await page.getByTestId("ranked-row").count();
-    const restaurantsTotal = Number((await page.locator(".section-title .muted").innerText()).replace(/\D/g, ""));
+    const restaurantsTotal = Number((await page.getByTestId("txn-count").innerText()).replace(/\D/g, ""));
     await other.click();
     await page.getByTestId("sheet").waitFor();
     const otherName = (await page.getByTestId("edit-merchant").innerText()).trim();
@@ -604,18 +656,31 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await shot("sheet-details");
     await page.getByTestId("merchant-search").click();
     await page.getByTestId("sheet").waitFor({ state: "detached" });
-    assert((await page.getByTestId("txn-search").inputValue()) === `"${otherName}"`, "the search is the merchant's name");
+    assert((await page.getByTestId("search-input").inputValue()) === `"${otherName}"`, "the search is the merchant's name");
     const inRestaurants = await searched();
     assert(inRestaurants > 0 && inRestaurants < restaurantsTotal, `the list narrows to ${otherName} (${inRestaurants} of ${restaurantsTotal})`);
     assert((await txnTexts()).every((t) => t.includes(otherName)), `every result is ${otherName}`);
-    assert(page.url() === restaurantsUrl, `the drill path and range stay (${page.url()})`);
+    assert(new URL(page.url()).searchParams.get("q") === `"${otherName}"`, `the search is in the URL (${page.url()})`);
+    const withoutQ = new URL(page.url());
+    withoutQ.searchParams.delete("q");
+    assert(withoutQ.href === restaurantsUrl, `the drill path and range stay (${page.url()})`);
     assert((await crumbs()).includes("Restaurants"), "the breadcrumb still says Restaurants");
-    assert((await page.getByTestId("ranked-row").count()) === restaurantsRows, "the chart still lists every restaurant");
-    assert((await page.getByTestId("txn-search-scope").innerText()).startsWith("Restaurants · "), "the search says what it is within");
-    await shot("merchant-search", { fullPage: true });
+    const merchantRows = await chartRows();
+    assert(restaurantsRows > 1 && merchantRows.length === 1, `the chart is only ${otherName} (${JSON.stringify(merchantRows)})`);
+    assert(Math.abs(merchantRows[0].value - (await listSpend())) < 0.01, "worth what its transactions add up to");
+    assert((await page.getByTestId("search-scope").innerText()) === "Restaurants", "the search says what it is within");
+    await shot("merchant-search");
+    // A search with nothing at this level: the path stays, and says so, with the ways out.
+    await page.getByTestId("search-input").fill("trader");
+    await page.getByTestId("search-empty").waitFor();
+    assert((await page.getByTestId("search-empty").innerText()).includes("Nothing matches “trader” in Restaurants"), "the empty level says what it is");
+    assert((await crumbs()).includes("Restaurants"), "and keeps its name");
+    await shot("search-empty");
+    await page.getByTestId("search-empty-root").click();
+    await page.waitForFunction(() => document.querySelector("[data-testid=search-scope]")?.textContent?.startsWith("All spending"));
+    assert((await chartRows()).length === 1, "All spending has the Trader Joe's");
     // The chart's own controls still narrow or widen what the search looks through.
-    await page.getByTestId("breadcrumbs").getByRole("button", { name: "All spending" }).click();
-    await page.waitForFunction(() => document.querySelector("[data-testid=txn-search-scope]")?.textContent?.startsWith("All spending"));
+    await page.getByTestId("search-input").fill(`"${otherName}"`);
     const inAll = await searched();
     assert(inAll >= inRestaurants && (await txnTexts()).every((t) => t.includes(otherName)), `${otherName} across all spending (${inAll})`);
     await shot("merchant-search-all-spending", { fullPage: true });
@@ -626,15 +691,23 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.getByTestId("ranked-row").first().waitFor();
     await shot("dark");
     // A restaurant from step 10, so it is in range whatever day the sample data ends on.
-    await page.getByTestId("txn-search").fill(otherName.toLowerCase());
-    assert((await searched()) > 0, `dark: search finds ${otherName}`);
-    await page.getByTestId("txn-search").evaluate((el) => el.closest("section").scrollIntoView({ block: "start" }));
+    await page.getByTestId("search-input").fill(otherName.toLowerCase());
+    assert((await searched()) > 0, `dark: the search finds ${otherName}`);
+    await shot("dark-search-chart");
+    // Scrolled down the list, the search stays in sight, right over the list's own header (and
+    // its card's top edge).
+    await page.locator(".txns-area").evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(100);
+    const boxBox = await page.getByTestId("search-box").boundingBox();
+    const controlsBox = await page.getByTestId("controls").boundingBox();
+    const headBox = await page.locator(".txns-head").boundingBox();
     await shot("dark-search");
+    assert(boxBox.y >= 0 && boxBox.y < 300 && headBox.y - (controlsBox.y + controlsBox.height) >= 0 && headBox.y - (controlsBox.y + controlsBox.height) <= 4, `the search stays right above the list's header (search ${boxBox.y}, filters' bottom ${controlsBox.y + controlsBox.height}, list header ${headBox.y})`);
 
     // 12. The account filter: only one card, then a second one. It sticks through report tabs,
     //     ranges, links between reports and the back button; a fresh load of a URL without it
     //     shows all accounts again.
-    await page.getByTestId("txn-search").fill("");
+    await page.getByTestId("search-clear").click();
     const accountsParam = () => new URL(page.url()).searchParams.get("accounts");
     // Next to the range bar where both fit, below it on a phone.
     const rangeBox = await page.locator(".range-bar").boundingBox();
@@ -830,8 +903,8 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     // restaurant depends on the day, so the restaurants below may not show one.
     await markersIn(["pending"]);
     // Restaurants alone brings the other three kinds near the top.
-    await page.getByTestId("txn-search-open").click();
-    await page.getByTestId("txn-search").fill("restaurants");
+    await page.getByTestId("search-open").click();
+    await page.getByTestId("search-input").fill("restaurants");
     await markersIn(["you", "rule", "gift"]);
     await page.getByTestId("toast").waitFor({ state: "detached" });
     await page.getByTestId("txn-list").evaluate((el) => el.closest("section").scrollIntoView({ block: "start" }));
@@ -843,7 +916,7 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await shot("gift-txn-dark");
     await page.keyboard.press("Escape");
     await page.getByTestId("sheet").waitFor({ state: "detached" });
-    await page.getByTestId("txn-search").fill("");
+    await page.getByTestId("search-clear").click();
     await page.emulateMedia({ colorScheme: "light" });
     // Back to the reports.
     await page.getByTestId("report-spending-by-category").click();
