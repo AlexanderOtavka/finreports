@@ -111,6 +111,11 @@ meant to share Firefly's origin behind a reverse proxy that routes `/reports/` t
 a confidential OAuth client in Firefly (Options → Profile → OAuth) with the redirect URL
 `<PUBLIC_ORIGIN>/reports/auth/callback`, and a personal access token for the sync.
 
+**[Deploying with Firefly III and a Plaid connector](docs/deploy.md)** is a full recipe:
+Firefly, PostgreSQL, the [Plaid connector](https://github.com/AlexanderOtavka/firefly-plaid-connector-2)
+and its Bank links dashboard, and finreports on one origin in Kubernetes, with step-by-step
+OAuth setup in Firefly and Plaid and what to check when login fails.
+
 ## How it works
 
 - **Backend adapters** (`src/server/adapters/`) are the only code that knows which ledger holds
