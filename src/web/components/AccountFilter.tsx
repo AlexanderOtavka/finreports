@@ -51,9 +51,19 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
           className={`chip account-chip${selected ? " selected" : ""}`}
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
+          aria-label={summary}
+          title={summary}
           data-testid="accounts-toggle"
         >
-          {summary} <span aria-hidden="true">▾</span>
+          <svg className="chip-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+            <rect x="1.75" y="3.25" width="12.5" height="9.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M1.75 6.5h12.5" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M4.5 10h2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          <span className="chip-words chip-text">{summary}</span>
+          <svg className="chip-icon chip-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
         {after}
       </div>

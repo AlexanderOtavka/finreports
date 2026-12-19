@@ -709,16 +709,17 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     //     shows all accounts again.
     await page.getByTestId("search-clear").click();
     const accountsParam = () => new URL(page.url()).searchParams.get("accounts");
-    // Next to the range bar where both fit, below it on a phone.
+    // Next to the range bar, on a phone too (an icon there), with the search beside it.
     const rangeBox = await page.locator(".range-bar").boundingBox();
     const toggleBox = await page.getByTestId("accounts-toggle").boundingBox();
-    const oneLine = toggleBox.y < rangeBox.y + rangeBox.height;
-    assert(oneLine === options.viewport.width >= 768, `account filter ${oneLine ? "beside" : "below"} the range bar at ${options.viewport.width}px`);
+    const searchBox = await page.getByTestId("search-open").boundingBox();
+    const oneLine = Math.abs(toggleBox.y + toggleBox.height / 2 - (rangeBox.y + rangeBox.height / 2)) <= 1 && Math.abs(searchBox.y - toggleBox.y) <= 1;
+    assert(oneLine, `the range, the accounts and the search on one line at ${options.viewport.width}px (${JSON.stringify({ rangeBox, toggleBox, searchBox })})`);
     await page.getByTestId("accounts-toggle").click();
     await page.getByTestId("accounts").waitFor();
     await page.getByRole("button", { name: "Only Jordan Rewards Visa ••3308" }).click();
     assert(accountsParam() === "jordan", `only one account in the URL (${page.url()})`);
-    assert((await page.getByTestId("accounts-toggle").innerText()).includes("Jordan Rewards Visa"), "the filter names the account");
+    assert((await page.getByTestId("accounts-toggle").getAttribute("aria-label")).includes("Jordan Rewards Visa"), "the filter names the account");
     assert(await page.locator('[data-testid=account-checkbox][data-account="jordan"]').isDisabled(), "the last checked account cannot be unchecked");
     await page.locator('[data-testid=account-checkbox][data-account="sam"]').check();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("accounts") === "jordan,sam");
@@ -741,10 +742,10 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.goBack();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("r") === "monthly-trend");
     assert(accountsParam() === "jordan,sam", "the back button keeps the accounts");
-    assert((await page.getByTestId("accounts-toggle").innerText()).includes("2 of 5"), "the filter counts the accounts");
+    assert((await page.getByTestId("accounts-toggle").getAttribute("aria-label")).includes("2 of 5"), "the filter counts the accounts");
     await page.goto(`${server.base}/reports/?r=spending-by-category&range=12m`);
     await page.getByTestId("ranked-row").first().waitFor();
-    assert(accountsParam() === null && (await page.getByTestId("accounts-toggle").innerText()).includes("All accounts"), "a fresh load without the filter shows all accounts");
+    assert(accountsParam() === null && (await page.getByTestId("accounts-toggle").getAttribute("aria-label")).includes("All accounts"), "a fresh load without the filter shows all accounts");
 
     // 12b. The rules builder: what is missing a merchant or a category, grouped by description.
     //      The old card's Trader Joe's statements match Plaid's Trader Joe's; its rule fills in

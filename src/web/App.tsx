@@ -116,6 +116,30 @@ function writeUrl(v: ViewState, push: boolean) {
  * Next to the title while the data on screen is not the server's latest. Signed out, the
  * button at the end of the bar says it instead: it turns into "Log in".
  */
+/** The app's mark, the icon's donut, beside its name in the top bar. */
+function BrandMark() {
+  return (
+    <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <rect width="32" height="32" rx="8" fill="#141b2d" />
+      <g fill="none" strokeWidth="5" transform="rotate(-90 16 16)">
+        <circle cx="16" cy="16" r="9" stroke="#3987e5" strokeDasharray="23.8 56.5" />
+        <circle cx="16" cy="16" r="9" stroke="#eb6834" strokeDasharray="14.7 56.5" strokeDashoffset="-23.8" />
+        <circle cx="16" cy="16" r="9" stroke="#1baf7a" strokeDasharray="10.2 56.5" strokeDashoffset="-38.5" />
+        <circle cx="16" cy="16" r="9" stroke="#eda100" strokeDasharray="7.8 56.5" strokeDashoffset="-48.7" />
+      </g>
+    </svg>
+  );
+}
+
+function CalendarIcon() {
+  return (
+    <svg className="chip-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+      <rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M2 6.5h12M5.5 1.75v2.5M10.5 1.75v2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 function SyncStatus({ state, fetchedAt, onRetry }: { state: Exclude<SyncState, "fresh" | "signed-out">; fetchedAt: number | null; onRetry(): void }) {
   // The time is left out where the top bar is narrow; the title still has it.
   const asOf = fetchedAt ? <span className="sync-time"> · {formatSyncTime(fetchedAt)}</span> : null;
@@ -774,8 +798,9 @@ export function App() {
           <div className="navbar">
             <h1 className="brand">
               <a href="/reports/">
-                <span>
-                  <b>Fin</b> reports
+                <BrandMark />
+                <span className="brand-name">
+                  <b>Fin</b> <span className="brand-rest">reports</span>
                 </span>
               </a>
             </h1>
@@ -822,8 +847,9 @@ export function App() {
         <div className="navbar">
           <h1 className="brand">
             <a href={view.accounts || view.q?.trim() ? `/reports/?${new URLSearchParams({ ...(view.accounts ? { accounts: view.accounts.map(encodeURIComponent).join(",") } : {}), ...(view.q?.trim() ? { q: view.q } : {}) })}` : "/reports/"}>
-              <span>
-                <b>Fin</b> reports
+              <BrandMark />
+              <span className="brand-name">
+                <b>Fin</b> <span className="brand-rest">reports</span>
               </span>
             </a>
           </h1>
@@ -956,7 +982,7 @@ export function App() {
               title="Search the chart and transactions"
               data-testid="search-open"
             >
-              <SearchIcon /> Search
+              <SearchIcon /> <span className="chip-words chip-text">Search</span>
             </button>
           )
         }
@@ -972,7 +998,7 @@ export function App() {
             title={RANGE_TITLES[p]}
             aria-label={RANGE_TITLES[p]}
           >
-            {RANGE_LABELS[p]}
+            <span className="chip-text">{RANGE_LABELS[p]}</span>
           </button>
         ))}
         <button
@@ -984,8 +1010,11 @@ export function App() {
             setCustomOpen((o) => !o);
           }}
           data-testid="range-custom"
+          aria-label="Custom dates"
+          title="Custom dates"
         >
-          Custom
+          <CalendarIcon />
+          <span className="chip-words chip-text">Custom</span>
         </button>
       </div>
       </AccountFilter>
@@ -1085,7 +1114,11 @@ export function App() {
                       <span className="ranked-label"><Hl text={report.rowLabel ? report.rowLabel(r) : r.label} terms={terms} /></span>
                       <span className="ranked-value">{formatMoneyShort(r.value)}</span>
                       <span className="ranked-share">{share}%</span>
-                      {data?.canDrill && <span className="chev" aria-hidden="true">›</span>}
+                      {data?.canDrill && (
+                        <svg className="chev" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+                          <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      )}
                     </button>
                   </li>
                 );

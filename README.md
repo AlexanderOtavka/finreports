@@ -69,9 +69,11 @@ range), to see one credit card's spending or leave one out. The choice is kept i
 (`accounts=…`) and sticks through report tabs, ranges, drill-downs and the back button; only
 loading a URL without it shows all accounts again.
 
-The blue navbar is the top of the page and scrolls away with it; the tabs and the filters
-(range, accounts, search) stay at the top of the screen. The tabs (Categories, Monthly, Rules) are an icon over a short name. On a phone they sit
-under the navbar in the browser, where Safari's address bar already floats at the bottom,
+A slim top bar (the name, links to other apps, log out) is the top of the page and scrolls away
+with it; the tabs and the filters stay at the top of the screen. The filters are one line, on a
+phone too: the range as a segmented control, then the accounts and the search, which are icons
+on a phone and open into the account list and the search box. The tabs (Categories, Monthly, Rules) are an icon over a short name. On a phone they sit
+under the top bar in the browser, where Safari's address bar already floats at the bottom,
 and float at the bottom of the screen in frosted glass once the app is added to the Home
 Screen. From 768px wide (an iPad) they are a rail down the left side, and from 1200px a
 sidebar with the name beside its icon.
@@ -147,8 +149,9 @@ OAuth setup in Firefly and Plaid and what to check when login fails.
 - **Web app** (`src/web/`): Vite + React + ECharts, built into `dist/web` and served by the
   same Fastify server under `/reports/`. It loads every transaction once (`/api/transactions`,
   gzipped) and runs the reports itself, so a new report, range, set of accounts or drill path
-  recomputes the chart and the list from scratch, with no request. Installable as a PWA. It borrows Firefly III's look
-  (AdminLTE's blue navbar and boxes) so it sits comfortably next to it.
+  recomputes the chart and the list from scratch, with no request. Installable as a PWA. Its look follows the
+  transaction sheet's category picker, in the spirit of Linear and Firefly III's newer layout:
+  a quiet neutral page, rounded cards with hairline edges, segmented controls and pills.
 - **Offline**: a service worker (`src/sw/sw.ts`, built to `/reports/sw.js` with the list of
   the build's files) serves the app's files from a cache, and the page keeps the last data the
   server sent in IndexedDB (`src/web/store.ts`). So the app opens at once from that copy, and

@@ -379,8 +379,10 @@ export function RulesBuilder({ categories, categoryColor, txns, rules, builder, 
               }}
               data-testid={`builder-filter-${f.id}`}
             >
-              {f.label}
-              {f.n !== undefined && <span className="chip-count">{f.n.toLocaleString("en-US")}</span>}
+              <span className="chip-text">
+                {f.label}
+                {f.n !== undefined && <span className="chip-count">{f.n.toLocaleString("en-US")}</span>}
+              </span>
             </button>
           ))}
           </div>
