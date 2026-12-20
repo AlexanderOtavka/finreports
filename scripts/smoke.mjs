@@ -234,6 +234,23 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
       const label = page.getByTestId("range-label");
       return { from: await label.getAttribute("data-from"), to: await label.getAttribute("data-to") };
     };
+    // A range: on the bar where there is room, else under the calendar.
+    const pickRange = async (preset) => {
+      const chip = page.getByTestId(`range-${preset}`);
+      if (!(await chip.isVisible())) {
+        await page.getByTestId("range-more").click();
+        await page.getByTestId("range-menu").waitFor();
+      }
+      await chip.click();
+    };
+    // Custom dates: in the calendar's menu on a phone; where every range is on the bar, the
+    // calendar is the custom dates.
+    const customDates = async () => {
+      await page.getByTestId("range-more").click();
+      await page.getByTestId("range-menu").waitFor();
+      if (await page.getByTestId("range-custom").count()) await page.getByTestId("range-custom").click();
+      await page.locator(".custom-range").waitFor();
+    };
     const urlParams = () => Object.fromEntries(new URL(page.url()).searchParams);
     const txnTexts = () => page.getByTestId("txn").allInnerTexts();
     // The search catches up a frame behind the typing; once it has, the count is final.
@@ -301,19 +318,19 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     const opened = urlParams();
     assert(opened.range === "30d" && !opened.from && !opened.to, `opens on the last 30 days (${page.url()})`);
     await shot("range-30d");
-    // 30 days and a year are on the bar; the rest are under the calendar, which then names them.
-    await page.getByTestId("range-more").click();
-    await page.getByTestId("range-menu").waitFor();
-    await page.getByTestId("range-90d").click();
+    // On a phone, 30 days and a year are on the bar; the rest are under the calendar, which
+    // then names them. Wider, they are all on the bar.
+    const roomy = options.viewport.width >= 600;
+    assert((await page.getByTestId("range-90d").isVisible()) === roomy, `90 days on the bar only where there is room (${options.viewport.width}px)`);
+    await pickRange("90d");
     await page.waitForFunction(() => new URL(location.href).searchParams.get("range") === "90d");
     await page.getByTestId("ranked-row").first().waitFor();
     assert(!(await page.getByTestId("range-menu").count()), "a preset closes the range menu");
-    assert((await page.getByTestId("range-more").innerText()).includes("90D"), "the calendar names the range it holds");
+    assert(roomy || (await page.getByTestId("range-more").innerText()).includes("90D"), "the calendar names the range it holds");
     await shot("range-90d");
     // "Custom dates" turns the preset into its dates.
     const ninety = await range();
-    await page.getByTestId("range-more").click();
-    await page.getByTestId("range-custom").click();
+    await customDates();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("from"));
     assert(urlParams().from === ninety.from && urlParams().to === ninety.to && !urlParams().range, "custom keeps the dates in the URL");
     await shot("range-custom");
@@ -589,9 +606,7 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     //    tap on a category in the list stacks the bars by its subcategories; a tap in the last
     //    month's column, above its bar, opens the category donut for that month, at that category.
     //    Leaving a custom range for it selects only its preset and closes the custom dates.
-    await page.getByTestId("range-more").click();
-    await page.getByTestId("range-custom").click();
-    await page.locator(".custom-range").waitFor();
+    await customDates();
     await page.getByTestId("report-monthly-trend").click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("range"));
     const chips = await page.locator(".range-bar .chip.selected").evaluateAll((els) => els.map((el) => el.textContent));
@@ -738,10 +753,8 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.getByTestId("ranked-row").first().waitFor();
     assert(accountsParam() === "jordan,sam", "a report tab keeps the accounts");
     // Whole months here: 3 of them instead of 90 days.
-    await page.getByTestId("range-more").click();
-    await page.getByTestId("range-menu").waitFor();
+    await pickRange("3m");
     assert((await page.getByTestId("range-90d").count()) === 0, "no 90 days in the monthly report");
-    await page.getByTestId("range-3m").click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("range") === "3m");
     assert(accountsParam() === "jordan,sam", "a range keeps the accounts");
     await page.getByTestId("ranked-row").first().click();

@@ -46,7 +46,7 @@ import { formatDate, formatMoneyShort, formatRange, dataAsOf, formatSyncTime, is
 import { clearSnapshot, loadSnapshot, saveSnapshot, type Snapshot } from "./store.js";
 import { useUpdateReady } from "./sw-client.js";
 import { ruleTitle } from "./rules-text.js";
-import { chartTheme, useDarkMode } from "./theme.js";
+import { chartTheme, useDarkMode, useMediaQuery } from "./theme.js";
 import { parseQuery, TxnSearch } from "./search.js";
 
 // ---------------------------------------------------------------------------------------
@@ -232,8 +232,11 @@ export function App() {
   const view = useMemo(() => rangeAsOf(urlView, asOf), [urlView, asOf]);
 
   const report = findReport(view.reportId) ?? REPORTS[0]!;
-  const pinned = report.ranges.filter((p) => PINNED_RANGES.includes(p));
-  const others = report.ranges.filter((p) => !PINNED_RANGES.includes(p));
+  // Where there is room (the words come back on the buttons there too), every range is on the
+  // bar and the calendar is for custom dates; on a phone, only the two in daily use.
+  const roomy = useMediaQuery("(min-width: 600px)");
+  const pinned = roomy ? report.ranges : report.ranges.filter((p) => PINNED_RANGES.includes(p));
+  const others = report.ranges.filter((p) => !pinned.includes(p));
   const onBuilder = view.reportId === BUILDER;
 
   // --- Changes: shown at once, saved in the background, undone if the server refuses -------
@@ -1023,10 +1026,16 @@ export function App() {
           type="button"
           ref={rangeMoreRef}
           className={`chip range-more${view.range && pinned.includes(view.range) ? "" : " selected"}`}
-          onClick={() => setRangeMenuOpen((o) => !o)}
+          onClick={() => {
+            // With no other ranges to list, the calendar goes straight to custom dates.
+            if (!rangeMenuOpen && !others.length && view.range) navigate({ ...view, range: null }, false);
+            setRangeMenuOpen((o) => !o);
+          }}
           aria-expanded={rangeMenuOpen}
-          aria-label={view.range && !pinned.includes(view.range) ? `Other ranges: ${RANGE_TITLES[view.range]}` : view.range ? "Other ranges" : "Other ranges: custom dates"}
-          title="Other ranges"
+          aria-label={
+            others.length === 0 ? "Custom dates" : view.range && !pinned.includes(view.range) ? `Other ranges: ${RANGE_TITLES[view.range]}` : view.range ? "Other ranges" : "Other ranges: custom dates"
+          }
+          title={others.length ? "Other ranges" : "Custom dates"}
           data-testid="range-more"
         >
           <CalendarIcon />
@@ -1037,6 +1046,7 @@ export function App() {
       </AccountFilter>
       {rangeMenuOpen && (
         <div ref={rangeMenuRef} className="range-menu" data-testid="range-menu">
+          {others.length > 0 && (
           <ul role="group" aria-label="Other ranges">
             {others.map((p) => (
               <li key={p}>
@@ -1069,6 +1079,7 @@ export function App() {
               </button>
             </li>
           </ul>
+          )}
           {!view.range && (
             <div className="custom-range">
               <label>

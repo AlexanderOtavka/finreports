@@ -845,6 +845,12 @@ a {
   border-top: 1px solid var(--border-soft);
   margin-top: 0.25rem;
 }
+/* Alone in the menu (where every range is on the bar), no line over the dates. */
+.range-menu > .custom-range:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0.6rem;
+}
 .custom-range label {
   display: flex;
   flex-direction: column;
@@ -876,6 +882,15 @@ a {
 .account-chip {
   max-width: min(100%, 16rem);
   overflow: hidden;
+}
+.account-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+@media (min-width: 600px) {
+  .account-count {
+    display: none;
+  }
 }
 /* A long account name ends in an ellipsis, clipped sideways only, so the descenders show. */
 .account-chip .chip-text {
@@ -1243,90 +1258,13 @@ a {
   scroll-margin-top: calc(var(--sticky-top) + var(--controls-h));
 }
 
-/* --- The rules tab's search: an icon that opens into a bar, in place ----------------------- */
-
-.txn-search-open {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  margin: -0.3rem -0.35rem -0.3rem 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: none;
-  color: var(--text-3);
-  cursor: pointer;
-}
-.txn-search-open:hover,
-.txn-search-open:focus-visible {
-  background: var(--hover);
-  color: var(--accent);
-}
-.txn-search {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.45rem 0.5rem 0.25rem 0.75rem;
-  animation: grow 0.15s ease-out;
-  transform-origin: right center;
-}
 @keyframes grow {
   from {
     opacity: 0;
     transform: scaleX(0.6);
   }
 }
-.txn-search-icon {
-  display: grid;
-  color: var(--text-3);
-  margin-right: 0.25rem;
-}
-.txn-search-input {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  /* 16px keeps iOS from zooming in on focus. */
-  font-size: max(1rem, 16px);
-  padding: 0.35rem 0.6rem;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text);
-}
-.txn-search-input:focus {
-  outline: none;
-  border-color: var(--accent);
-  box-shadow: var(--ring);
-}
-.txn-search-input::-webkit-search-cancel-button {
-  display: none;
-}
-.txn-search-close {
-  flex: none;
-  border: 0;
-  background: none;
-  font-size: 1.5rem;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--text);
-  opacity: 0.35;
-  padding: 0.2rem 0.45rem;
-  cursor: pointer;
-}
-.txn-search-close:hover {
-  opacity: 0.6;
-}
-.txn-search-status {
-  margin: 0;
-  padding: 0 0.75rem 0.4rem;
-  font-size: 0.8rem;
-  color: var(--text-3);
-}
-.txn-search-scope {
-  color: var(--text-2);
-  font-weight: 700;
-}
+
 .txn-list mark,
 .ranked mark,
 .builder-list mark {
@@ -2017,9 +1955,31 @@ a {
 
 /* --- Rules builder: groups of transactions missing a merchant or a category --------------- */
 
-.builder {
-  max-width: 760px;
-  margin: 0 auto;
+/* The same frame as the reports: the filters across the top, the cards under them at the
+   reports' edges. Wide, two columns: what needs a rule, beside recurring and the rules. */
+.rules-sections {
+  padding: 0 0.75rem;
+}
+.rules-sections > .rules-section {
+  margin: 0.75rem 0 0;
+}
+@media (min-width: 1000px) {
+  .rules-sections {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0 1rem;
+    align-items: start;
+  }
+  .rules-sections > [data-testid="builder-summary"] {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+  }
+  .rules-sections > .rules-section:not([data-testid="builder-summary"]) {
+    grid-column: 2;
+  }
+  .rules-sections > .rules-section:only-child {
+    grid-column: 1 / -1;
+  }
 }
 .builder-title {
   margin: 0;
@@ -2067,15 +2027,38 @@ a {
 }
 /* The filters, the date range's button group, in one line under the tabs, held there while
    the page scrolls under them. */
-.rules-filters {
+.rules-filters,
+.rules-searchbar {
   position: sticky;
   top: var(--sticky-top);
   z-index: 5;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.75rem;
+  padding: 0.75rem 0.75rem 0.25rem;
   background: var(--bg);
+}
+.rules-searchbar {
+  flex-wrap: wrap;
+}
+.rules-searchbar .search-box {
+  flex: 1 1 100%;
+}
+.rules-searchbar .search-status {
+  padding: 0 0.05rem;
+}
+/* The search at the right edge, as in the reports: an icon on a phone. */
+.rules-filters .search-chip {
+  margin-left: auto;
+}
+@media (max-width: 599px) {
+  .rules-filters .chip-words {
+    display: none;
+  }
+  .rules-filters .search-chip {
+    width: 2.15rem;
+    padding: 0;
+  }
 }
 .rules-filters .chip-count {
   margin-left: 0.3em;
@@ -2090,33 +2073,48 @@ a {
 .rules-filters .range-bar {
   flex: 0 1 auto;
 }
-.rules-search-open {
-  margin: 0 -0.25rem 0 auto;
-}
 .chip-count {
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   opacity: 0.75;
 }
-.rules-section {
-  margin: 0 0.75rem 0.9rem;
-}
+/* A card's head as in the reports: the title, what it holds under it, the action at the
+   right of the title. */
 .rules-section-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.7rem 1rem 0.6rem;
-  border-bottom: 1px solid var(--border-soft);
+  column-gap: 0.75rem;
+  row-gap: 0.1rem;
+  padding: 0.75rem 1rem 0.6rem;
 }
 .rules-section-head h2 {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.08rem;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .rules-section-head .muted {
+  grid-column: 1;
+  grid-row: 2;
   font-size: 0.8rem;
-  text-align: right;
+}
+.rules-section-head .rules-head-end {
+  display: contents;
+}
+.rules-section-head .rules-head-end > :is(button, a) {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+/* Its words at the card's edge, like "+ Add", the padding (for the hover) past it. */
+.rules-section-head .gift-new {
+  margin-right: -0.5rem;
 }
 .rules-search {
   padding: 0.5rem 0.75rem;
@@ -2427,11 +2425,6 @@ a {
 .toggle-text .sheet-hint {
   margin: 0;
 }
-.rules-head-end {
-  display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
-}
 /* Inline, not flex: on the heading's baseline, beside it; the icon level with the capitals. */
 .gift-new .gift-icon {
   vertical-align: -0.2em;
@@ -2532,7 +2525,7 @@ a {
   gap: 0.4rem;
 }
 .rec-cadences .chip {
-  border-radius: 999px;
+  border-radius: var(--radius);
 }
 .rec-bars {
   display: flex;
@@ -3361,7 +3354,7 @@ h2.ts-title-merchant {
   height: 1.9rem;
   font-size: 0.85rem;
   padding: 0 0.75rem;
-  border-radius: 999px;
+  border-radius: var(--radius);
 }
 .check-actions .chip.check-go {
   background: var(--accent);

@@ -9,17 +9,20 @@ import { formatMoneyShort } from "./format.js";
 const LIGHT = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"];
 const DARK = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"];
 
-export function useDarkMode(): boolean {
-  const query = "(prefers-color-scheme: dark)";
-  const [dark, setDark] = useState(() => window.matchMedia(query).matches);
+/** Whether a media query matches, kept up to date. */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
     const mq = window.matchMedia(query);
-    const onChange = () => setDark(mq.matches);
+    const onChange = () => setMatches(mq.matches);
+    onChange();
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return dark;
+  }, [query]);
+  return matches;
 }
+
+export const useDarkMode = (): boolean => useMediaQuery("(prefers-color-scheme: dark)");
 
 /** Rows ranked past this many fold into one "everything else" mark, in a neutral color. */
 export const FOLD_AT = 7;

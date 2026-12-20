@@ -66,6 +66,8 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
             <path d="M4.5 10h2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
           </svg>
           <span className="chip-words chip-text">{summary}</span>
+          {/* On a phone, where the words are hidden: how many are checked. */}
+          {selected && <span className="chip-text account-count">{checked.size}</span>}
           <svg className="chip-icon chip-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
             <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
