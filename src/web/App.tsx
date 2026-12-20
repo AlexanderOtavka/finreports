@@ -42,7 +42,7 @@ import {
 import { TxnList } from "./components/TxnList.js";
 import { applyRule, fillGroups, upsertRule, useLedger, type Change, type LedgerState } from "./ledger.js";
 import { useDismiss } from "./dismiss.js";
-import { formatDate, formatMoneyShort, formatRange, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_NAMES, RANGE_TITLES } from "./format.js";
+import { formatDate, formatMoneyShort, formatRange, formatRangeShort, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_NAMES, RANGE_TITLES } from "./format.js";
 import { clearSnapshot, loadSnapshot, saveSnapshot, type Snapshot } from "./store.js";
 import { useUpdateReady } from "./sw-client.js";
 import { ruleTitle } from "./rules-text.js";
@@ -1096,13 +1096,24 @@ export function App() {
           }}
           aria-expanded={rangeMenuOpen}
           aria-label={
-            others.length === 0 ? "Custom dates" : view.range && !pinned.includes(view.range) ? `Other ranges: ${RANGE_TITLES[view.range]}` : view.range ? "Other ranges" : "Other ranges: custom dates"
+            !view.range
+              ? `Custom dates: ${formatRange(view.from, view.to)}`
+              : !pinned.includes(view.range)
+                ? `Other ranges: ${RANGE_TITLES[view.range]}`
+                : others.length
+                  ? "Other ranges"
+                  : "Custom dates"
           }
           title={others.length ? "Other ranges" : "Custom dates"}
           data-testid="range-more"
         >
           <CalendarIcon />
-          {view.range && !pinned.includes(view.range) && <span className="chip-text">{RANGE_LABELS[view.range]}</span>}
+          {/* What it holds, so a glance says what is picked: another range, or the dates. */}
+          {view.range ? (
+            !pinned.includes(view.range) && <span className="chip-text">{RANGE_LABELS[view.range]}</span>
+          ) : (
+            <span className="chip-text range-dates" data-testid="range-more-dates">{formatRangeShort(view.from, view.to, asOf, !roomy)}</span>
+          )}
           <CaretIcon />
         </button>
       </div>

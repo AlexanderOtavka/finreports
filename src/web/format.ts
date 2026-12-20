@@ -25,6 +25,29 @@ export function formatRange(from: string, to: string): string {
   return `${f.toLocaleDateString("en-US", opts)} – ${t.toLocaleDateString("en-US", opts)}`;
 }
 
+/**
+ * Custom dates in as few characters as they can take, for the range bar: "Nov 21 – Dec 20",
+ * "Dec 1 – 20" within a month, the year once when it isn't `asOf`'s ("Nov 21 – Dec 20, 2025"),
+ * and on each side as "’25" when the range spans two. `numeric`, for a phone, spans two years
+ * as "11/21/25 – 1/20/26".
+ */
+export function formatRangeShort(from: string, to: string, asOf: string, numeric = false): string {
+  const f = new Date(`${from}T00:00:00Z`);
+  const t = new Date(`${to}T00:00:00Z`);
+  const fmt = (d: Date, o: Intl.DateTimeFormatOptions) => d.toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
+  const md = (d: Date) => fmt(d, { month: "short", day: "numeric" });
+  const fy = f.getUTCFullYear();
+  const ty = t.getUTCFullYear();
+  if (fy !== ty && numeric) {
+    const n = (d: Date) => `${d.getUTCMonth() + 1}/${d.getUTCDate()}/${String(d.getUTCFullYear()).slice(2)}`;
+    return `${n(f)} – ${n(t)}`;
+  }
+  if (fy !== ty) return `${md(f)} ’${String(fy).slice(2)} – ${md(t)} ’${String(ty).slice(2)}`;
+  const year = fy === Number(asOf.slice(0, 4)) ? "" : `, ${fy}`;
+  if (f.getUTCMonth() === t.getUTCMonth()) return `${md(f)} – ${t.getUTCDate()}${year}`;
+  return `${md(f)} – ${md(t)}${year}`;
+}
+
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** The day of `ms` (ms since the epoch) in the browser's zone, as an ISO date. */
