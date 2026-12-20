@@ -1990,20 +1990,25 @@ a {
   margin: 0.75rem 0 0;
 }
 @media (min-width: 1000px) {
+  /* What needs a rule over the rules it becomes, on the left; recurring beside them. Any room
+     the recurring card leaves goes under the rules, not between the two. */
   .rules-sections {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
     gap: 0 1rem;
     align-items: start;
   }
-  .rules-sections > [data-testid="builder-summary"] {
+  .rules-sections > .rules-section {
     grid-column: 1;
+  }
+  .rules-sections > [data-testid="recurring-section"] {
+    grid-column: 2;
     grid-row: 1 / span 2;
   }
-  .rules-sections > .rules-section:not([data-testid="builder-summary"]) {
-    grid-column: 2;
-  }
-  .rules-sections > .rules-section:only-child {
+  /* A filter that leaves one card, or no recurring card, gives the full width. */
+  .rules-sections > .rules-section:only-child,
+  .rules-sections:not(:has(> [data-testid="recurring-section"])) > .rules-section {
     grid-column: 1 / -1;
   }
 }
