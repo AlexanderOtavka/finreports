@@ -17,6 +17,21 @@ export async function seedCategories(db: Queryable): Promise<number> {
   return inserted;
 }
 
+/**
+ * Serializes changes to the category tree against everything that maps transactions or rules
+ * onto it. Sync, recategorizing and saving a rule take it shared, before loading a
+ * CategoryIndex; renaming and deleting a category take it exclusive. Without it, a delete
+ * committing while a sync is mid-transaction would leave the sync inserting rows into the
+ * category just archived (and they would stay there). Held until the transaction ends, so it
+ * must be taken inside one.
+ */
+export async function lockCategories(db: Queryable, mode: "shared" | "exclusive"): Promise<void> {
+  await db.query(mode === "shared" ? "SELECT pg_advisory_xact_lock_shared($1)" : "SELECT pg_advisory_xact_lock($1)", [
+    CATEGORY_LOCK,
+  ]);
+}
+const CATEGORY_LOCK = 235236;
+
 interface CategoryRow {
   id: string;
   parent_id: string | null;
@@ -205,6 +220,7 @@ export async function ensureBackendCategories(db: Queryable, names: Iterable<str
 export async function renameCategory(db: Queryable, id: string, rawName: string): Promise<{ category: CategoryDto; rewriting: number }> {
   const name = rawName.trim();
   if (!name) throw new HttpError(400, "name is required");
+  await lockCategories(db, "exclusive");
   const found = await db.query<CategoryRow>(
     "SELECT id, parent_id, name, kind, sort FROM category WHERE id = $1 AND NOT archived FOR UPDATE",
     [id],

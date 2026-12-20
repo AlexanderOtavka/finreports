@@ -1,6 +1,6 @@
 import type { DeleteCategoryResponse, UiContext } from "../shared/api.js";
 import { ruleActions, type RuleDefinition } from "../shared/rules.js";
-import { CategoryIndex, categoryUsage } from "./categories.js";
+import { CategoryIndex, categoryUsage, lockCategories } from "./categories.js";
 import { inTransaction, type Db } from "./db.js";
 import { appendDecision } from "./decisions.js";
 import { HttpError } from "./errors.js";
@@ -28,6 +28,7 @@ export async function deleteCategory(
   ctx: { actor: string; uiContext?: UiContext },
 ): Promise<DeleteCategoryResponse> {
   return inTransaction(db, async (client) => {
+    await lockCategories(client, "exclusive");
     const usage = await categoryUsage(client, id, true);
     const gone = new Set(usage.ids);
     if (replacementId !== null) {

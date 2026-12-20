@@ -12,7 +12,7 @@ import { recategorize, suggestions } from "./actions.js";
 import type { BackendAdapter } from "./adapters/types.js";
 import { registerAuth } from "./auth.js";
 import { rulesBuilder } from "./builder.js";
-import { CategoryIndex, categoryUsage, createCategory, listCategories, renameCategory } from "./categories.js";
+import { CategoryIndex, categoryUsage, createCategory, listCategories, lockCategories, renameCategory } from "./categories.js";
 import { deleteCategory } from "./category-delete.js";
 import type { Config } from "./config.js";
 import { appRoot, inTransaction, type Db } from "./db.js";
@@ -253,6 +253,7 @@ export async function buildApp({ config, db, adapter, sync, places: given }: App
   app.post(`${BASE}/api/rules`, async (req, reply) => {
     const body = parse(ruleBody, req.body);
     const result = await inTransaction(db, async (client) => {
+      await lockCategories(client, "shared");
       const categories = await CategoryIndex.load(client);
       return saveRule(client, {
         definition: parseDefinition(body.definition, categories),
@@ -269,6 +270,7 @@ export async function buildApp({ config, db, adapter, sync, places: given }: App
   app.put<{ Params: { id: string } }>(`${BASE}/api/rules/:id`, async (req) => {
     const body = parse(ruleBody, req.body);
     const result = await inTransaction(db, async (client) => {
+      await lockCategories(client, "shared");
       const categories = await CategoryIndex.load(client);
       return saveRule(client, {
         ruleId: Number(req.params.id) || 0,
