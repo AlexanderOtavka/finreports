@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { recategorize } from "../src/server/actions.js";
 import { SampleAdapter } from "../src/server/adapters/sample.js";
-import { CategoryIndex, createCategory, listCategories, renameCategory } from "../src/server/categories.js";
+import { CategoryIndex, createCategory, listCategories, lockCategories, renameCategory } from "../src/server/categories.js";
 import { deleteCategory } from "../src/server/category-delete.js";
 import { inTransaction } from "../src/server/db.js";
 import { loadActiveRules, saveRule } from "../src/server/rules.js";
@@ -122,5 +122,27 @@ describe("renaming and deleting categories", async () => {
     expect(index.idForName("Travel")).toBeNull();
     expect(index.knows("Travel")).toBe(true);
     await expect(deleteCategory(db, "travel", null, { actor: ACTOR })).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  it("makes a delete wait for a sync (or pick, or rule save) already mapping onto the tree", async () => {
+    const victim = await createCategory(db, { name: "Short-lived" });
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let locked!: () => void;
+    const isLocked = new Promise<void>((r) => (locked = r));
+    const reader = inTransaction(db, async (client) => {
+      await lockCategories(client, "shared");
+      locked();
+      await held;
+    });
+    await isLocked;
+    let done = false;
+    const deleting = deleteCategory(db, victim.id, null, { actor: ACTOR }).then(() => (done = true));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(done).toBe(false);
+    release();
+    await reader;
+    await deleting;
+    expect(done).toBe(true);
   });
 });
