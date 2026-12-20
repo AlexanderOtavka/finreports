@@ -46,6 +46,16 @@ export const RANGE_LABELS: Record<RangePreset, string> = {
   ytd: "YTD",
 };
 
+/** In the calendar's menu. */
+export const RANGE_NAMES: Record<RangePreset, string> = {
+  "30d": "Last 30 days",
+  "90d": "Last 90 days",
+  "3m": "Last 3 months",
+  "6m": "Last 6 months",
+  "12m": "Last 12 months",
+  ytd: "Year to date",
+};
+
 export const RANGE_TITLES: Record<RangePreset, string> = {
   "30d": "Last 30 days",
   "90d": "Last 90 days",

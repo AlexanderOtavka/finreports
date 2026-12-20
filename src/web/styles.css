@@ -588,7 +588,8 @@ a {
     flex-direction: column;
     justify-content: flex-start;
     gap: 2px;
-    padding: 0.25rem 0.5rem env(safe-area-inset-bottom) calc(0.5rem + env(safe-area-inset-left));
+    /* Its first tile level with the filters beside it. */
+    padding: 0.75rem 0.5rem env(safe-area-inset-bottom) calc(0.5rem + env(safe-area-inset-left));
     border-bottom: 0;
     overflow-y: auto;
     scrollbar-width: none;
@@ -655,7 +656,7 @@ a {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.6rem 0.75rem 0.15rem;
+  padding: 0.75rem 0.75rem 0;
 }
 /* A segmented control, like the transaction sheet's "Apply to": a tray, the choice raised. */
 .range-bar {
@@ -740,23 +741,109 @@ a {
     box-shadow: 0 1px 2px rgb(0 0 0 / 40%);
   }
 }
+/* The calendar: the other ranges and custom dates. Its label is the range it holds, if any. */
+.range-bar .range-more {
+  flex: none;
+  gap: 0.3rem;
+  padding: 0 0.5rem 0 0.55rem;
+}
+.chip-caret {
+  opacity: 0.6;
+}
+/* The accounts and the search to the right, out of the range's way. */
+.filters > .range-bar + * {
+  margin-left: auto;
+}
 /* The words that give way to the icon on a phone. */
 @media (max-width: 599px) {
-  .filters > .range-bar {
-    flex: 1 1 auto;
-  }
   .filters .chip-words {
     display: none;
   }
   .filters > .chip {
-    width: 2.15rem;
+    min-width: 2.15rem;
     padding: 0;
   }
+  .filters > .account-chip {
+    gap: 0.25rem;
+    padding: 0 0.45rem 0 0.55rem;
+  }
+}
+/* The calendar's menu, under the filters like the accounts' list. */
+.range-menu,
+.account-list {
+  max-width: 24rem;
+  margin: 0.5rem 0.75rem 0;
+  padding: 0.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  animation: rise 0.15s ease-out;
+}
+/* The full width on a phone; wider, each under its button: the range on the left, the
+   accounts on the right. */
+@media (max-width: 599px) {
+  .range-menu,
+  .account-list {
+    max-width: none;
+  }
+}
+@media (min-width: 600px) {
+  .account-list {
+    margin-left: auto;
+  }
+}
+.range-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0 0.65rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+}
+.menu-row:hover {
+  background: var(--hover);
+}
+.menu-row.selected {
+  background: var(--accent-soft);
+  color: var(--link);
+  font-weight: 600;
+}
+.menu-row-text,
+.menu-row-hint {
+  display: block;
+}
+@supports (text-box: trim-both cap alphabetic) {
+  .menu-row-text,
+  .menu-row-hint {
+    text-box: trim-both cap alphabetic;
+  }
+}
+.menu-row-hint {
+  color: var(--text-3);
+  font-size: 0.8rem;
+  font-weight: 500;
 }
 .custom-range {
   display: flex;
   gap: 0.75rem;
-  padding: 0.5rem 0.75rem 0;
+  padding: 0.5rem 0.65rem 0.6rem;
+  border-top: 1px solid var(--border-soft);
+  margin-top: 0.25rem;
 }
 .custom-range label {
   display: flex;
@@ -764,8 +851,9 @@ a {
   font-size: 0.75rem;
   font-weight: 600;
   color: var(--text-3);
-  gap: 0.25rem;
+  gap: 0.3rem;
   flex: 1;
+  min-width: 0;
 }
 .custom-range input {
   font: inherit;
@@ -773,6 +861,7 @@ a {
   /* 16px keeps iOS from zooming in on focus. */
   font-size: max(1rem, 16px);
   height: 2.3rem;
+  min-width: 0;
   padding: 0 0.6rem;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -785,12 +874,8 @@ a {
   box-shadow: var(--ring);
 }
 .account-chip {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.account-chip {
   max-width: min(100%, 16rem);
+  overflow: hidden;
 }
 /* A long account name ends in an ellipsis, clipped sideways only, so the descenders show. */
 .account-chip .chip-text {
@@ -801,14 +886,6 @@ a {
 }
 .account-list {
   list-style: none;
-  max-width: 24rem;
-  margin: 0.4rem 0.75rem 0;
-  padding: 0.25rem;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-pop);
-  animation: rise 0.15s ease-out;
 }
 .account-list li {
   display: flex;
@@ -1058,7 +1135,7 @@ a {
   top: var(--sticky-top);
   z-index: var(--z-sticky-head);
   background: var(--bg);
-  padding-bottom: 0.45rem;
+  padding-bottom: 0.25rem;
 }
 /* The Search button opens into the box, in its place, taking the rest of the line. */
 .search-box {
@@ -1079,6 +1156,11 @@ a {
 @media (max-width: 599px) {
   .search-box {
     flex-basis: 100%;
+  }
+}
+@media (min-width: 600px) {
+  .search-box {
+    flex: 0 1 18rem;
   }
 }
 .search-box:focus-within {

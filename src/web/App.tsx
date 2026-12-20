@@ -41,7 +41,8 @@ import {
 } from "./recurring.js";
 import { TxnList } from "./components/TxnList.js";
 import { applyRule, fillGroups, upsertRule, useLedger, type Change, type LedgerState } from "./ledger.js";
-import { formatDate, formatMoneyShort, formatRange, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_TITLES } from "./format.js";
+import { useDismiss } from "./dismiss.js";
+import { formatDate, formatMoneyShort, formatRange, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_NAMES, RANGE_TITLES } from "./format.js";
 import { clearSnapshot, loadSnapshot, saveSnapshot, type Snapshot } from "./store.js";
 import { useUpdateReady } from "./sw-client.js";
 import { ruleTitle } from "./rules-text.js";
@@ -140,6 +141,17 @@ function CalendarIcon() {
   );
 }
 
+function CaretIcon() {
+  return (
+    <svg className="chip-icon chip-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+      <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** The ranges on the bar, where the report has them; the rest are under the calendar. */
+const PINNED_RANGES: RangePreset[] = ["30d", "12m"];
+
 function SyncStatus({ state, fetchedAt, onRetry }: { state: Exclude<SyncState, "fresh" | "signed-out">; fetchedAt: number | null; onRetry(): void }) {
   // The time is left out where the top bar is narrow; the title still has it.
   const asOf = fetchedAt ? <span className="sync-time"> · {formatSyncTime(fetchedAt)}</span> : null;
@@ -202,7 +214,11 @@ export function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [flash, setFlash] = useState<Set<number>>(new Set());
   const [showAllRows, setShowAllRows] = useState(false);
-  const [customOpen, setCustomOpen] = useState(false);
+  /** The calendar's menu: the ranges besides 30 days and a year, and custom dates. */
+  const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
+  const rangeMoreRef = useRef<HTMLButtonElement>(null);
+  const rangeMenuRef = useRef<HTMLDivElement>(null);
+  useDismiss(rangeMenuOpen, useCallback(() => setRangeMenuOpen(false), []), rangeMoreRef, rangeMenuRef);
   /** After logging out: whether the server ended the session too (it may be out of reach). */
   const [loggedOut, setLoggedOut] = useState<{ serverEnded: boolean } | null>(null);
   const dark = useDarkMode();
@@ -216,6 +232,8 @@ export function App() {
   const view = useMemo(() => rangeAsOf(urlView, asOf), [urlView, asOf]);
 
   const report = findReport(view.reportId) ?? REPORTS[0]!;
+  const pinned = report.ranges.filter((p) => PINNED_RANGES.includes(p));
+  const others = report.ranges.filter((p) => !PINNED_RANGES.includes(p));
   const onBuilder = view.reportId === BUILDER;
 
   // --- Changes: shown at once, saved in the background, undone if the server refuses -------
@@ -370,10 +388,10 @@ export function App() {
     if (JSON.stringify(next) !== JSON.stringify(view.accounts)) navigate({ ...view, accounts: next }, false);
   }, [accounts, view, navigate]);
 
-  // The custom dates are only open on a custom range: a preset (picked, a report tab's default,
-  // or reached with the back button) closes them.
+  // The range menu closes on a preset (picked, a report tab's default, or reached with the back
+  // button); custom dates keep it open, to change them.
   useEffect(() => {
-    if (view.range) setCustomOpen(false);
+    if (view.range) setRangeMenuOpen(false);
   }, [view.range]);
 
   // The chart and the list, from scratch on every change of the view (report, range, accounts,
@@ -988,7 +1006,7 @@ export function App() {
         }
       >
       <div className="range-bar" role="group" aria-label="Date range">
-        {report.ranges.map((p) => (
+        {pinned.map((p) => (
           <button
             key={p}
             type="button"
@@ -1003,42 +1021,77 @@ export function App() {
         ))}
         <button
           type="button"
-          className={`chip${view.range ? "" : " selected"}`}
-          onClick={() => {
-            // From here on the range is these dates, not a preset, and the URL says so.
-            if (!customOpen && view.range) navigate({ ...view, range: null }, false);
-            setCustomOpen((o) => !o);
-          }}
-          data-testid="range-custom"
-          aria-label="Custom dates"
-          title="Custom dates"
+          ref={rangeMoreRef}
+          className={`chip range-more${view.range && pinned.includes(view.range) ? "" : " selected"}`}
+          onClick={() => setRangeMenuOpen((o) => !o)}
+          aria-expanded={rangeMenuOpen}
+          aria-label={view.range && !pinned.includes(view.range) ? `Other ranges: ${RANGE_TITLES[view.range]}` : view.range ? "Other ranges" : "Other ranges: custom dates"}
+          title="Other ranges"
+          data-testid="range-more"
         >
           <CalendarIcon />
-          <span className="chip-words chip-text">Custom</span>
+          {view.range && !pinned.includes(view.range) && <span className="chip-text">{RANGE_LABELS[view.range]}</span>}
+          <CaretIcon />
         </button>
       </div>
       </AccountFilter>
-      {customOpen && (
-        <div className="custom-range">
-          <label>
-            From
-            <input
-              type="date"
-              value={view.from}
-              max={view.to}
-              onChange={(e) => e.target.value && navigate({ ...view, range: null, from: e.target.value, path: [] }, false)}
-            />
-          </label>
-          <label>
-            To
-            <input
-              type="date"
-              value={view.to}
-              min={view.from}
-              max={asOf}
-              onChange={(e) => e.target.value && navigate({ ...view, range: null, to: e.target.value, path: [] }, false)}
-            />
-          </label>
+      {rangeMenuOpen && (
+        <div ref={rangeMenuRef} className="range-menu" data-testid="range-menu">
+          <ul role="group" aria-label="Other ranges">
+            {others.map((p) => (
+              <li key={p}>
+                <button
+                  type="button"
+                  className={`menu-row${view.range === p ? " selected" : ""}`}
+                  onClick={() => {
+                    navigate({ ...view, ...presetView(p), path: [] }, false);
+                    setRangeMenuOpen(false);
+                  }}
+                  aria-pressed={view.range === p}
+                  title={RANGE_TITLES[p]}
+                  data-testid={`range-${p}`}
+                >
+                  <span className="menu-row-text">{RANGE_NAMES[p]}</span>
+                  <span className="menu-row-hint">{RANGE_LABELS[p]}</span>
+                </button>
+              </li>
+            ))}
+            <li>
+              <button
+                type="button"
+                className={`menu-row${view.range ? "" : " selected"}`}
+                // From here on the range is these dates, not a preset, and the URL says so.
+                onClick={() => view.range && navigate({ ...view, range: null }, false)}
+                aria-pressed={!view.range}
+                data-testid="range-custom"
+              >
+                <span className="menu-row-text">Custom dates</span>
+              </button>
+            </li>
+          </ul>
+          {!view.range && (
+            <div className="custom-range">
+              <label>
+                From
+                <input
+                  type="date"
+                  value={view.from}
+                  max={view.to}
+                  onChange={(e) => e.target.value && navigate({ ...view, range: null, from: e.target.value, path: [] }, false)}
+                />
+              </label>
+              <label>
+                To
+                <input
+                  type="date"
+                  value={view.to}
+                  min={view.from}
+                  max={asOf}
+                  onChange={(e) => e.target.value && navigate({ ...view, range: null, to: e.target.value, path: [] }, false)}
+                />
+              </label>
+            </div>
+          )}
         </div>
       )}
 

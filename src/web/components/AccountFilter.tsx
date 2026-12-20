@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useDismiss } from "../dismiss.js";
 import type { AccountDto } from "../../shared/api.js";
 
 interface Props {
@@ -18,6 +19,9 @@ interface Props {
  */
 export function AccountFilter({ accounts, selected, onChange, children, after }: Props) {
   const [open, setOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  useDismiss(open, useCallback(() => setOpen(false), []), toggleRef, listRef);
   if (accounts.length < 2)
     return (
       <div className="filters">
@@ -48,6 +52,7 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
         {children}
         <button
           type="button"
+          ref={toggleRef}
           className={`chip account-chip${selected ? " selected" : ""}`}
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
@@ -68,7 +73,7 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
         {after}
       </div>
       {open && (
-        <ul className="account-list" role="group" aria-label="Accounts" data-testid="accounts">
+        <ul ref={listRef} className="account-list" role="group" aria-label="Accounts" data-testid="accounts">
           <li>
             <label>
               <input type="checkbox" checked={selected === null} disabled={selected === null} onChange={() => onChange(null)} />
