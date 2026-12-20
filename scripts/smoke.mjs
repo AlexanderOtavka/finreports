@@ -234,6 +234,29 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
       const label = page.getByTestId("range-label");
       return { from: await label.getAttribute("data-from"), to: await label.getAttribute("data-to") };
     };
+    // A menu, open and done growing in: a tap mid-animation misses, and Playwright scrolls to retry.
+    const menuOpen = async (testId) => {
+      const menu = page.getByTestId(testId);
+      await menu.waitFor();
+      await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    };
+    // A range: on the bar where there is room, else under the calendar.
+    const pickRange = async (preset) => {
+      const chip = page.getByTestId(`range-${preset}`);
+      if (!(await chip.isVisible())) {
+        await page.getByTestId("range-more").click();
+        await menuOpen("range-menu");
+      }
+      await chip.click();
+    };
+    // Custom dates: in the calendar's menu on a phone; where every range is on the bar, the
+    // calendar is the custom dates.
+    const customDates = async () => {
+      await page.getByTestId("range-more").click();
+      await menuOpen("range-menu");
+      if (await page.getByTestId("range-custom").count()) await page.getByTestId("range-custom").click();
+      await page.locator(".custom-range").waitFor();
+    };
     const urlParams = () => Object.fromEntries(new URL(page.url()).searchParams);
     const txnTexts = () => page.getByTestId("txn").allInnerTexts();
     // The search catches up a frame behind the typing; once it has, the count is final.
@@ -301,16 +324,39 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     const opened = urlParams();
     assert(opened.range === "30d" && !opened.from && !opened.to, `opens on the last 30 days (${page.url()})`);
     await shot("range-30d");
-    await page.getByTestId("range-90d").click();
+    // On a phone, 30 days and a year are on the bar; the rest are under the calendar, which
+    // then names them. Wider, they are all on the bar.
+    const roomy = options.viewport.width >= 600;
+    assert((await page.getByTestId("range-90d").isVisible()) === roomy, `90 days on the bar only where there is room (${options.viewport.width}px)`);
+    await pickRange("90d");
     await page.waitForFunction(() => new URL(location.href).searchParams.get("range") === "90d");
     await page.getByTestId("ranked-row").first().waitFor();
+    assert(!(await page.getByTestId("range-menu").count()), "a preset closes the range menu");
+    assert(roomy || (await page.getByTestId("range-more").innerText()).includes("90D"), "the calendar names the range it holds");
     await shot("range-90d");
-    // "Custom" turns the preset into its dates.
+    // "Custom dates" turns the preset into its dates.
     const ninety = await range();
-    await page.getByTestId("range-custom").click();
+    await customDates();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("from"));
     assert(urlParams().from === ninety.from && urlParams().to === ninety.to && !urlParams().range, "custom keeps the dates in the URL");
     await shot("range-custom");
+    // Typing a date: nothing moves until the year has its four digits ("2" is not the year 2),
+    // and two digits, once the field is left, are this century's.
+    const year = ninety.to.slice(0, 4);
+    const fromField = page.locator(".custom-range input").first();
+    await fromField.focus();
+    await page.keyboard.type(`0101${year.slice(0, 3)}`);
+    await page.waitForTimeout(200);
+    assert(urlParams().from === ninety.from, `a half-typed year leaves the range alone (${page.url()})`);
+    await page.keyboard.type(year.slice(3));
+    await page.waitForFunction((y) => new URL(location.href).searchParams.get("from") === `${y}-01-01`, year);
+    await fromField.blur();
+    await fromField.focus();
+    await page.keyboard.type(`0201${year.slice(2)}`);
+    await page.waitForTimeout(200);
+    assert(urlParams().from === `${year}-01-01`, "two digits wait for the field to be left");
+    await fromField.blur();
+    await page.waitForFunction((y) => new URL(location.href).searchParams.get("from") === `${y}-02-01`, year);
     // Use 12 months so every sample merchant is in range.
     await page.getByTestId("range-12m").click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("range") === "12m");
@@ -583,13 +629,12 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     //    tap on a category in the list stacks the bars by its subcategories; a tap in the last
     //    month's column, above its bar, opens the category donut for that month, at that category.
     //    Leaving a custom range for it selects only its preset and closes the custom dates.
-    await page.getByTestId("range-custom").click();
-    await page.locator(".custom-range").waitFor();
+    await customDates();
     await page.getByTestId("report-monthly-trend").click();
     await page.waitForFunction(() => new URL(location.href).searchParams.has("range"));
     const chips = await page.locator(".range-bar .chip.selected").evaluateAll((els) => els.map((el) => el.textContent));
-    assert(chips.length === 1 && chips[0] !== "Custom", `one range selected after switching report (${chips})`);
-    assert(!(await page.locator(".custom-range").count()), "custom dates closed after switching report");
+    assert(chips.length === 1 && chips[0] === "1Y", `only its preset selected after switching report (${chips})`);
+    assert(!(await page.getByTestId("range-menu").count()), "custom dates closed after switching report");
     await page.locator('[data-testid=ranked-row][data-key="rent-and-utilities"]').waitFor();
     await shot("monthly");
     const monthlyRange = page.url();
@@ -709,26 +754,40 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     //     shows all accounts again.
     await page.getByTestId("search-clear").click();
     const accountsParam = () => new URL(page.url()).searchParams.get("accounts");
-    // Next to the range bar where both fit, below it on a phone.
+    // Next to the range bar, on a phone too (an icon there), with the search beside it.
     const rangeBox = await page.locator(".range-bar").boundingBox();
     const toggleBox = await page.getByTestId("accounts-toggle").boundingBox();
-    const oneLine = toggleBox.y < rangeBox.y + rangeBox.height;
-    assert(oneLine === options.viewport.width >= 768, `account filter ${oneLine ? "beside" : "below"} the range bar at ${options.viewport.width}px`);
+    const searchBox = await page.getByTestId("search-open").boundingBox();
+    const oneLine = Math.abs(toggleBox.y + toggleBox.height / 2 - (rangeBox.y + rangeBox.height / 2)) <= 1 && Math.abs(searchBox.y - toggleBox.y) <= 1;
+    assert(oneLine, `the range, the accounts and the search on one line at ${options.viewport.width}px (${JSON.stringify({ rangeBox, toggleBox, searchBox })})`);
+    const controlsRight = await page.getByTestId("controls").evaluate((el) => el.getBoundingClientRect().right);
+    assert(Math.abs(controlsRight - 12 - (searchBox.x + searchBox.width)) <= 1, `the search at the right edge (${searchBox.x + searchBox.width} of ${controlsRight})`);
+    // The list opens over the page, which stays where it was.
+    const chartTop = async () => (await page.locator(".chart-card").boundingBox()).y;
+    const chartBefore = await chartTop();
     await page.getByTestId("accounts-toggle").click();
-    await page.getByTestId("accounts").waitFor();
+    await menuOpen("accounts");
+    assert(Math.abs((await chartTop()) - chartBefore) < 0.5, "the accounts' list lies over the page instead of pushing it down");
     await page.getByRole("button", { name: "Only Jordan Rewards Visa ••3308" }).click();
     assert(accountsParam() === "jordan", `only one account in the URL (${page.url()})`);
-    assert((await page.getByTestId("accounts-toggle").innerText()).includes("Jordan Rewards Visa"), "the filter names the account");
+    assert((await page.getByTestId("accounts-toggle").getAttribute("aria-label")).includes("Jordan Rewards Visa"), "the filter names the account");
     assert(await page.locator('[data-testid=account-checkbox][data-account="jordan"]').isDisabled(), "the last checked account cannot be unchecked");
     await page.locator('[data-testid=account-checkbox][data-account="sam"]').check();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("accounts") === "jordan,sam");
     await shot("accounts");
+    // A tap on the page under it puts the list away, and only that: the row stays shut.
+    const pathBefore = urlParams().p;
+    await page.getByTestId("ranked-row").first().click();
+    await page.getByTestId("accounts").waitFor({ state: "detached" });
+    assert(urlParams().p === pathBefore, "the tap that closes the list does nothing else");
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.getByTestId("report-monthly-trend").click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("r") === "monthly-trend");
     await page.getByTestId("ranked-row").first().waitFor();
     assert(accountsParam() === "jordan,sam", "a report tab keeps the accounts");
     // Whole months here: 3 of them instead of 90 days.
+    await pickRange("3m");
     assert((await page.getByTestId("range-90d").count()) === 0, "no 90 days in the monthly report");
-    await page.getByTestId("range-3m").click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("range") === "3m");
     assert(accountsParam() === "jordan,sam", "a range keeps the accounts");
     await page.getByTestId("ranked-row").first().click();
@@ -741,10 +800,10 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.goBack();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("r") === "monthly-trend");
     assert(accountsParam() === "jordan,sam", "the back button keeps the accounts");
-    assert((await page.getByTestId("accounts-toggle").innerText()).includes("2 of 5"), "the filter counts the accounts");
+    assert((await page.getByTestId("accounts-toggle").getAttribute("aria-label")).includes("2 of 5"), "the filter counts the accounts");
     await page.goto(`${server.base}/reports/?r=spending-by-category&range=12m`);
     await page.getByTestId("ranked-row").first().waitFor();
-    assert(accountsParam() === null && (await page.getByTestId("accounts-toggle").innerText()).includes("All accounts"), "a fresh load without the filter shows all accounts");
+    assert(accountsParam() === null && (await page.getByTestId("accounts-toggle").getAttribute("aria-label")).includes("All accounts"), "a fresh load without the filter shows all accounts");
 
     // 12b. The rules builder: what is missing a merchant or a category, grouped by description.
     //      The old card's Trader Joe's statements match Plaid's Trader Joe's; its rule fills in

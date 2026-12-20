@@ -9,17 +9,20 @@ import { formatMoneyShort } from "./format.js";
 const LIGHT = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#4a3aa7", "#e34948"];
 const DARK = ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"];
 
-export function useDarkMode(): boolean {
-  const query = "(prefers-color-scheme: dark)";
-  const [dark, setDark] = useState(() => window.matchMedia(query).matches);
+/** Whether a media query matches, kept up to date. */
+export function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
     const mq = window.matchMedia(query);
-    const onChange = () => setDark(mq.matches);
+    const onChange = () => setMatches(mq.matches);
+    onChange();
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return dark;
+  }, [query]);
+  return matches;
 }
+
+export const useDarkMode = (): boolean => useMediaQuery("(prefers-color-scheme: dark)");
 
 /** Rows ranked past this many fold into one "everything else" mark, in a neutral color. */
 export const FOLD_AT = 7;
@@ -119,11 +122,11 @@ function fromOklch(L: number, C: number, h: number): string {
 export function chartTheme(dark: boolean, categoryOrder: string[]): ChartTheme {
   return {
     dark,
-    // Firefly III's (AdminLTE's) text and box colors; see styles.css.
-    text: dark ? "#bfc4ca" : "#333333",
-    textMuted: dark ? "#868c92" : "#777777",
-    surface: dark ? "#282c30" : "#ffffff",
-    grid: dark ? "#363c41" : "#f4f4f4",
+    // The page's text and card colors; see styles.css.
+    text: dark ? "#e4e5e8" : "#1c1e22",
+    textMuted: dark ? "#83878f" : "#7b8089",
+    surface: dark ? "#17181b" : "#ffffff",
+    grid: dark ? "#222328" : "#eceef1",
     other: foldColor(dark),
     neutral: dark ? "#8f8e88" : "#86857f",
     colorFor: (index) => (index < FOLD_AT ? (dark ? DARK : LIGHT)[index]! : foldColor(dark)),

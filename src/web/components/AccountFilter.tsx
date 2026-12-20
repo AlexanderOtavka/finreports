@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useDismiss } from "../dismiss.js";
 import type { AccountDto } from "../../shared/api.js";
 
 interface Props {
@@ -10,19 +11,25 @@ interface Props {
   children: ReactNode;
   /** After the button, on the same line: the filter's. */
   after?: ReactNode;
+  /** Another popover over the content under the filters (the range menu). */
+  popover?: ReactNode;
 }
 
 /**
  * Which accounts the reports count: all by default, or any non-empty subset. Picking every
  * account again goes back to "all" (null), so a new account shows up without asking.
  */
-export function AccountFilter({ accounts, selected, onChange, children, after }: Props) {
+export function AccountFilter({ accounts, selected, onChange, children, after, popover }: Props) {
   const [open, setOpen] = useState(false);
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  useDismiss(open, useCallback(() => setOpen(false), []), toggleRef, listRef);
   if (accounts.length < 2)
     return (
-      <div className="filters">
+      <div className="filters" data-dismiss-pass>
         {children}
         {after}
+        {popover}
       </div>
     );
 
@@ -44,21 +51,34 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
 
   return (
     <>
-      <div className="filters">
+      <div className="filters" data-dismiss-pass>
         {children}
         <button
           type="button"
+          ref={toggleRef}
           className={`chip account-chip${selected ? " selected" : ""}`}
           aria-expanded={open}
           onClick={() => setOpen((o) => !o)}
+          aria-label={summary}
+          title={summary}
           data-testid="accounts-toggle"
         >
-          {summary} <span aria-hidden="true">▾</span>
+          <svg className="chip-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+            <rect x="1.75" y="3.25" width="12.5" height="9.5" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M1.75 6.5h12.5" stroke="currentColor" strokeWidth="1.5" />
+            <path d="M4.5 10h2.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+          <span className="chip-words chip-text">{summary}</span>
+          {/* On a phone, where the words are hidden: how many are checked. */}
+          {selected && <span className="chip-text account-count">{checked.size}</span>}
+          <svg className="chip-icon chip-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+            <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
         </button>
         {after}
-      </div>
+        {popover}
       {open && (
-        <ul className="account-list" role="group" aria-label="Accounts" data-testid="accounts">
+        <ul ref={listRef} className="popover account-list" role="group" aria-label="Accounts" data-testid="accounts">
           <li>
             <label>
               <input type="checkbox" checked={selected === null} disabled={selected === null} onChange={() => onChange(null)} />
@@ -86,6 +106,7 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
           ))}
         </ul>
       )}
+      </div>
     </>
   );
 }

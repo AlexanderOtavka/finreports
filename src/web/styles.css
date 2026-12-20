@@ -1,96 +1,99 @@
 /*
- * The look follows Firefly III's (AdminLTE 2, "skin-blue-light"): a blue navbar with a
- * darker logo block, a gray page, white boxes with a colored top border, Bootstrap 3
- * buttons and labels, and red, green and blue amounts for money out, in, and moved.
+ * The look follows the transaction sheet's category picker, in the spirit of Linear and of
+ * Firefly III's newer layout: a quiet neutral page, white (or near-black) cards with a hairline
+ * edge and rounded corners, segmented controls and pills rather than button groups, and color
+ * kept for what means something: the accent for the selection, the category hues, and red,
+ * green and blue amounts for money out, in, and moved.
  */
 :root {
   color-scheme: light;
-  --bg: #ecf0f5;
+  --bg: #f4f5f7;
   --surface: #ffffff;
-  --surface-2: #f4f4f4;
-  --hover: #f5f5f5;
-  --border: #dddddd;
-  --border-soft: #f4f4f4;
-  --text: #333333;
-  --text-2: #555555;
-  --text-3: #777777;
-  --accent: #3c8dbc;
-  --accent-dark: #367fa9;
+  --surface-2: #f2f3f5;
+  --hover: #f0f1f3;
+  --border: #e1e3e7;
+  --border-soft: #eceef1;
+  --text: #1c1e22;
+  --text-2: #4a4e56;
+  --text-3: #7b8089;
+  --accent: #3a6fd8;
+  --accent-dark: #2f5fc0;
   --accent-ink: #ffffff;
-  --accent-soft: #e5f0f7;
-  --link: #3c8dbc;
-  --outflow: #dd4b39;
-  --inflow: #00a65a;
-  --transfer: #3c8dbc;
-  --warning: #f39c12;
-  --info: #00c0ef;
-  --label-default: #d2d6de;
-  --label-default-ink: #444444;
+  --accent-soft: #e9f0fc;
+  --link: #3166cf;
+  --outflow: #d1433b;
+  --inflow: #17935a;
+  --transfer: #3166cf;
+  --warning: #e8900c;
+  --info: #0ea5d0;
+  --label-default: #e8eaee;
+  --label-default-ink: #464a52;
   /* The markers' outlines and text (`.prov`): dark enough to read on a white row. */
-  --prov-neutral: #6b6b6b;
-  --prov-you: #2f7bab;
+  --prov-neutral: #6b6f77;
+  --prov-you: #2f64c4;
   --prov-rule: #00809f;
   --prov-pending: #b35c00;
   --prov-gift: #c2185b;
   --prov-recurring: #9c6a00;
-  --error: #dd4b39;
-  --navbar: #3c8dbc;
-  --logo: #367fa9;
-  --navbar-ink: #ffffff;
-  --brand-ink: #ffffff;
-  --btn: #f4f4f4;
-  --btn-ink: #444444;
-  --radius: 3px;
-  --shadow: 0 1px 1px rgb(0 0 0 / 10%);
-  font-family: "Source Sans Pro", "Source Sans 3", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --error: #d1433b;
+  /* The top bar is the page's own color now: no banner, just the name and the links. */
+  --navbar: var(--bg);
+  --navbar-ink: var(--text-2);
+  --brand-ink: var(--text);
+  --btn: var(--surface);
+  --btn-ink: var(--text-2);
+  --radius: 8px;
+  --radius-lg: 12px;
+  --shadow: 0 1px 2px rgb(16 24 40 / 4%);
+  --shadow-pop: 0 8px 28px rgb(16 24 40 / 14%), 0 1px 3px rgb(16 24 40 / 8%);
+  --ring: 0 0 0 3px rgb(58 111 216 / 22%);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: 15px;
   line-height: 1.42857;
   color: var(--text);
-  /* The navbar's blue past the page's top edge, behind a browser's see-through bars (Orion);
-     gray, the page's own colour, everywhere else. Since iOS 26 an installed app fills the gap
-     it bounces open with a colour of its own, and a full blue root showed through as a hairline
+  /* The top bar's color past the page's top edge, behind a browser's see-through bars (Orion);
+     the page's own colour everywhere else. Since iOS 26 an installed app fills the gap it
+     bounces open with a colour of its own, and a different root showed through as a hairline
      at the page's bottom. */
   background: linear-gradient(var(--navbar), var(--navbar)) top / 100% 50vh no-repeat var(--bg);
   -webkit-text-size-adjust: 100%;
   -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    /* Firefly III's dark skin: neutral grays, not AdminLTE's blue-tinted ones, and dim enough
-       for an OLED screen. The navbar and the boxes share the darker gray; the page is lighter. */
-    --bg: #363c41;
-    --surface: #282c30;
-    --surface-2: #30353a;
-    --hover: #30353a;
-    --border: #454b51;
-    --border-soft: #363c41;
-    --text: #bfc4ca;
-    --text-2: #a4aab0;
-    --text-3: #868c92;
-    --accent: #3c8dbc;
-    --accent-dark: #367fa9;
-    --accent-soft: #263c4d;
-    --link: #72afd2;
-    --outflow: #e0756a;
-    --inflow: #3fbf84;
-    --transfer: #72afd2;
-    --label-default: #454b51;
-    --label-default-ink: #bfc4ca;
-    --prov-neutral: #a4aab0;
-    --prov-you: #72afd2;
+    /* Near-black neutrals, dim enough for an OLED screen: the page darkest, the cards a step
+       up, their edges a hairline lighter still. */
+    --bg: #0f1012;
+    --surface: #17181b;
+    --surface-2: #1e1f23;
+    --hover: #212227;
+    --border: #2b2d33;
+    --border-soft: #222328;
+    --text: #e4e5e8;
+    --text-2: #b0b3ba;
+    --text-3: #83878f;
+    --accent: #4f7fe6;
+    --accent-dark: #4370d4;
+    --accent-soft: #1b2740;
+    --link: #7ea6f4;
+    --outflow: #ec7a6f;
+    --inflow: #45c08a;
+    --transfer: #7ea6f4;
+    --label-default: #2b2d33;
+    --label-default-ink: #c4c7cd;
+    --prov-neutral: #a4a8b0;
+    --prov-you: #7ea6f4;
     --prov-rule: #4fc8e8;
     --prov-pending: #f0a43a;
     --prov-gift: #f06292;
     --prov-recurring: #f2c14e;
-    --error: #e0756a;
-    --navbar: #282c30;
-    --logo: #282c30;
-    --brand-ink: #6fa2c8;
-    --btn: #363c41;
-    --btn-ink: #bfc4ca;
-    --shadow: 0 1px 1px rgb(0 0 0 / 30%);
+    --error: #ec7a6f;
+    --shadow: 0 1px 2px rgb(0 0 0 / 30%);
+    --shadow-pop: 0 10px 32px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 6%);
+    --ring: 0 0 0 3px rgb(79 127 230 / 30%);
   }
 }
 
@@ -174,31 +177,57 @@ a {
   position: relative;
   background: var(--navbar);
 }
+/* One slim line: the mark and the name, then the other apps and the account, as quiet text
+   and icons on the page's own color. */
 .navbar {
   display: flex;
-  align-items: stretch;
-  min-height: 50px;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: 46px;
   background: var(--navbar);
   color: var(--navbar-ink);
-  padding-top: env(safe-area-inset-top);
+  padding: env(safe-area-inset-top) 0.5rem 0 0.75rem;
 }
 .brand {
   margin: 0;
   flex: none;
   display: flex;
-  background: var(--logo);
-  font-size: 1.25rem;
-  font-weight: 300;
+  /* The links' size, so the name and they share a baseline; the weight sets it apart. */
+  font-size: 0.9rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .brand a {
   display: flex;
   align-items: center;
-  padding: 0 15px;
+  gap: 0.5rem;
+  height: 2rem;
+  padding: 0 0.4rem 0 0.1rem;
+  border-radius: var(--radius);
   color: var(--brand-ink);
   white-space: nowrap;
 }
+.brand-mark {
+  flex: none;
+  display: block;
+  width: 22px;
+  height: 22px;
+}
 .brand b {
-  font-weight: 700;
+  font-weight: 600;
+}
+/* The name and the account's words, trimmed to their capitals, so the icons beside them center
+   on the letters rather than the line box. */
+@supports (text-box: trim-both cap alphabetic) {
+  .brand-name,
+  .account-text {
+    display: block;
+    text-box: trim-both cap alphabetic;
+  }
+}
+.brand-rest {
+  font-weight: 400;
+  color: var(--text-3);
 }
 /* DEV_AUTH_BYPASS: a ribbon across the top-left corner (under the status bar of an installed
    app), over everything and in the way of nothing: the bar lays out as it will in production. */
@@ -232,27 +261,28 @@ a {
 .sync-status {
   flex: none;
   align-self: center;
-  margin-left: 0.6rem;
+  margin-left: 0.25rem;
   font-size: 0.75rem;
   white-space: nowrap;
-  color: var(--navbar-ink);
-  opacity: 0.85;
+  color: var(--text-3);
 }
 .sync-status button {
   font: inherit;
-  color: inherit;
-  background: rgb(0 0 0 / 15%);
-  border: 0;
-  border-radius: 0.25em;
-  padding: 0.25em 0.55em;
+  color: var(--text-2);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 0.2em 0.6em;
   cursor: pointer;
 }
 .sync-status.offline,
 .sync-status.error {
-  opacity: 1;
+  color: var(--text-2);
 }
 .nav-links {
   display: flex;
+  align-items: center;
+  gap: 0.1rem;
   margin-left: auto;
   min-width: 0;
   overflow-x: auto;
@@ -264,29 +294,40 @@ a {
 .nav-links a {
   display: flex;
   align-items: center;
-  padding: 0 14px;
+  height: 2rem;
+  padding: 0 0.6rem;
+  border-radius: var(--radius);
   color: var(--navbar-ink);
   white-space: nowrap;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
+  font-weight: 500;
 }
 .nav-links a:hover,
-.nav-links a:focus-visible {
-  background: rgb(0 0 0 / 10%);
+.nav-links a:focus-visible,
+.brand a:hover,
+.brand a:focus-visible {
+  background: var(--hover);
+  color: var(--text);
 }
-/* Last in the navbar, right after the links to other apps (or pushed right without them): log
+/* Last in the bar, right after the links to other apps (or pushed right without them): log
    out, or, once the session is over, log in, with an orange dot to say it is wanted. */
 .account-button {
   flex: none;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 0.45em;
+  min-width: 2rem;
+  height: 2rem;
   margin-left: auto;
-  padding: 0 14px;
+  padding: 0 0.5rem;
   background: none;
   border: 0;
+  border-radius: var(--radius);
   color: var(--navbar-ink);
   font: inherit;
-  font-size: 0.95rem;
+  font-size: 0.9rem;
+  font-weight: 500;
   cursor: pointer;
 }
 .nav-links + .account-button {
@@ -294,7 +335,8 @@ a {
 }
 .account-button:hover,
 .account-button:focus-visible {
-  background: rgb(0 0 0 / 10%);
+  background: var(--hover);
+  color: var(--text);
 }
 .account-icon {
   position: relative;
@@ -310,8 +352,11 @@ a {
   background: var(--warning);
   box-shadow: 0 0 0 2px var(--navbar);
 }
+.login {
+  color: var(--text);
+}
 .login .account-text {
-  font-weight: 700;
+  font-weight: 600;
 }
 .card.logged-out {
   max-width: 28rem;
@@ -320,19 +365,14 @@ a {
 }
 .logged-out h1 {
   margin: 0 0 0.75rem;
-  font-size: 1.4rem;
-  font-weight: 400;
+  font-size: 1.3rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .logged-out .btn-primary {
   margin-top: 0.5rem;
 }
 @media (max-width: 480px) {
-  .brand {
-    font-size: 1.1rem;
-  }
-  .account-button {
-    padding: 0 12px;
-  }
   /* "Log out" is an icon here; "Log in", which is wanted, keeps its words while they fit. */
   .account-button:not(.login) .account-text {
     display: none;
@@ -340,27 +380,16 @@ a {
   .sync-time {
     display: none;
   }
-  .brand a {
-    padding: 0 12px;
-  }
   .nav-links a {
-    padding: 0 10px;
-    font-size: 0.9rem;
+    padding: 0 0.5rem;
   }
 }
-@media (max-width: 400px) {
-  .brand {
-    font-size: 1rem;
-  }
-  .brand a {
-    padding: 0 10px;
-  }
-  .sync-status {
-    margin-left: 0.4rem;
+@media (max-width: 380px) {
+  .brand-rest {
+    display: none;
   }
   .nav-links a {
-    padding: 0 8px;
-    font-size: 0.85rem;
+    padding: 0 0.4rem;
   }
 }
 @media (max-width: 340px) {
@@ -370,9 +399,9 @@ a {
 }
 .nav-links a[target="_blank"]::after {
   content: "↗";
-  margin-left: 0.3em;
+  margin-left: 0.25em;
   font-size: 0.8em;
-  opacity: 0.75;
+  color: var(--text-3);
 }
 
 /* The report tabs: an icon over a short name. Where they go depends on the screen:
@@ -396,9 +425,8 @@ a {
   z-index: var(--z-topbar);
   display: flex;
   justify-content: center;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border-soft);
-  box-shadow: var(--shadow);
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
   padding: 0 0.5rem;
 }
 .tab {
@@ -412,7 +440,8 @@ a {
   background: none;
   border: 0;
   border-bottom: 2px solid transparent;
-  padding: 0.4rem 0.25rem 0.3rem;
+  margin-bottom: -1px;
+  padding: 0.35rem 0.25rem 0.3rem;
   color: var(--text-3);
   font-size: 0.7rem;
   font-weight: 500;
@@ -431,14 +460,17 @@ a {
   color: var(--text);
 }
 .tab.active {
-  color: var(--link);
+  color: var(--text);
   border-bottom-color: var(--accent);
   font-weight: 600;
 }
+.tab.active .tab-icon {
+  color: var(--accent);
+}
 .tab-icon {
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.6;
@@ -452,7 +484,7 @@ a {
   transition: fill-opacity 0.15s;
 }
 .tab.active .tab-icon .tab-icon-fill {
-  fill-opacity: 0.3;
+  fill-opacity: 0.25;
 }
 
 /* From the Home Screen, a phone's tabs float over the bottom of the page, in frosted glass:
@@ -487,33 +519,34 @@ a {
     max-width: none;
     justify-content: center;
     border: 0;
+    margin: 0;
     border-radius: 999px;
     padding: 0 0.25rem;
     color: var(--text-2);
     transition: background-color 0.2s;
   }
   :root[data-standalone] .tab.active {
-    color: var(--link);
+    color: var(--text);
     background: var(--glass-lens);
   }
 }
 :root {
-  --glass: rgb(255 255 255 / 62%);
+  --glass: rgb(255 255 255 / 66%);
   --glass-edge: rgb(255 255 255 / 70%);
   --glass-shine: rgb(255 255 255 / 80%);
   --glass-lens: rgb(0 0 0 / 6%);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --glass: rgb(40 44 48 / 62%);
-    --glass-edge: rgb(255 255 255 / 10%);
-    --glass-shine: rgb(255 255 255 / 8%);
+    --glass: rgb(30 31 35 / 66%);
+    --glass-edge: rgb(255 255 255 / 9%);
+    --glass-shine: rgb(255 255 255 / 7%);
     --glass-lens: rgb(255 255 255 / 9%);
   }
 }
 
-/* A tablet or wider: a rail down the left, under the navbar, the full width of it a tab. The
-   navbar spans the top and scrolls away; the rail, a column of its own, then holds the whole
+/* A tablet or wider: a rail down the left, under the top bar, each tab a rounded tile. The
+   top bar spans the top and scrolls away; the rail, a column of its own, then holds the whole
    height of the screen. */
 @media (min-width: 768px) {
   :root {
@@ -540,6 +573,11 @@ a {
   .app:has(> .tabs) > .page {
     padding-bottom: calc(2rem + var(--bottom-clear));
   }
+  .navbar {
+    min-height: 52px;
+    padding-left: calc(1rem + env(safe-area-inset-left));
+    padding-right: 0.75rem;
+  }
   .tabs {
     grid-column: 1;
     grid-row: 2;
@@ -547,13 +585,12 @@ a {
     top: env(safe-area-inset-top);
     height: calc(100vh - env(safe-area-inset-top));
     width: var(--rail-w);
-    box-shadow: none;
     flex-direction: column;
     justify-content: flex-start;
     gap: 2px;
-    padding: 0.5rem 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+    /* Its first tile level with the filters beside it. */
+    padding: 0.75rem 0.5rem env(safe-area-inset-bottom) calc(0.5rem + env(safe-area-inset-left));
     border-bottom: 0;
-    border-right: 1px solid var(--border-soft);
     overflow-y: auto;
     scrollbar-width: none;
   }
@@ -561,36 +598,44 @@ a {
     flex: none;
     max-width: none;
     gap: 0.25rem;
-    padding: 0.7rem 0.25rem 0.6rem;
-    border-bottom: 0;
-    border-left: 3px solid transparent;
-    border-right: 3px solid transparent;
+    margin: 0;
+    padding: 0.6rem 0.25rem 0.5rem;
+    border: 0;
+    border-radius: var(--radius);
+    color: var(--text-2);
   }
   .tab:hover {
     background: var(--hover);
   }
   .tab.active {
-    background: var(--accent-soft);
-    border-left-color: var(--accent);
+    background: var(--surface);
+    box-shadow: 0 0 0 1px var(--border), var(--shadow);
   }
 }
-/* Wide: the sidebar, as wide as the logo, the icon beside its name. */
+/* Wide: a sidebar, the icon beside its name. */
 @media (min-width: 1200px) {
   :root {
-    --rail-w: calc(230px + env(safe-area-inset-left));
+    --rail-w: calc(220px + env(safe-area-inset-left));
+  }
+  .tabs {
+    padding-left: calc(0.75rem + env(safe-area-inset-left));
+    padding-right: 0.75rem;
   }
   .tab {
     flex-direction: row;
-    gap: 0.75rem;
-    padding: 0.7rem 1rem 0.7rem calc(1rem - 3px);
-    border-right: 0;
-    font-size: 0.95rem;
-    font-weight: 400;
+    gap: 0.65rem;
+    padding: 0 0.65rem;
+    height: 2.25rem;
+    font-size: 0.9rem;
+    font-weight: 500;
     letter-spacing: 0;
   }
+  .tab.active {
+    font-weight: 600;
+  }
   .tab-icon {
-    width: 22px;
-    height: 22px;
+    width: 18px;
+    height: 18px;
   }
   /* Centered on the icon by its capitals, not its line box: the line box has more room
      under the letters than over them, which leaves the name riding high. Trimmed, the g and
@@ -601,20 +646,30 @@ a {
   }
 }
 
-/* --- Date range: a Bootstrap button group ---------------------------------------------- */
+/* --- Filters: the range as a segmented control, then accounts and search ------------------ */
 
-/* The range bar and the account filter share a line where they fit (a tablet, a desktop),
-   and wrap onto two on a phone. */
+/* One line on a phone too: the range takes the room, the accounts and the search are icons
+   beside it (their words come back where there is room). The open search takes a line of its
+   own under them. */
 .filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem 0.75rem;
-  padding: 0.75rem 0.75rem 0.25rem;
+  gap: 0.5rem;
+  padding: 0.75rem 0.75rem 0;
+  position: relative;
 }
+/* A segmented control, like the transaction sheet's "Apply to": a tray, the choice raised. */
 .range-bar {
+  flex: 0 1 auto;
   display: flex;
   min-width: 0;
+  height: 2.15rem;
+  padding: 2px;
+  gap: 1px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-soft);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -623,100 +678,277 @@ a {
 }
 .chip {
   flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  height: 2.15rem;
   border: 1px solid var(--border);
   background: var(--btn);
   color: var(--btn-ink);
   border-radius: var(--radius);
-  padding: 0.35rem 0.75rem;
-  font-size: 0.9rem;
+  padding: 0 0.75rem;
+  font-size: 0.87rem;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
 }
 .chip:hover {
   background: var(--hover);
-  filter: brightness(0.97);
+  color: var(--text);
 }
 .chip.selected {
-  background: var(--accent);
-  border-color: var(--accent-dark);
-  color: var(--accent-ink);
-  filter: none;
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--link);
+}
+.chip-icon {
+  flex: none;
+  display: block;
+}
+/* A chip's label, centered on its capitals (see .ts-text). Not clipped: trimmed, the box ends
+   at the baseline, and clipping would cut the descenders. */
+.chip-text {
+  display: block;
+  white-space: nowrap;
+}
+@supports (text-box: trim-both cap alphabetic) {
+  .chip-text {
+    text-box: trim-both cap alphabetic;
+  }
 }
 .range-bar .chip {
-  border-radius: 0;
-  margin-left: -1px;
+  flex: 1 0 auto;
+  height: auto;
+  min-width: 2.5rem;
+  padding: 0 0.6rem;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-2);
 }
-.range-bar .chip:first-child {
-  border-radius: var(--radius) 0 0 var(--radius);
-  margin-left: 0;
-}
-.range-bar .chip:last-child {
-  border-radius: 0 var(--radius) var(--radius) 0;
+.range-bar .chip:hover {
+  color: var(--text);
 }
 .range-bar .chip.selected {
-  position: relative;
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 12%), 0 0 0 0.5px rgb(0 0 0 / 4%);
+}
+@media (prefers-color-scheme: dark) {
+  .range-bar .chip.selected {
+    background: var(--border);
+    box-shadow: 0 1px 2px rgb(0 0 0 / 40%);
+  }
+}
+/* The calendar: the other ranges and custom dates. Its label is the range it holds, if any. */
+.range-bar .range-more {
+  flex: none;
+  gap: 0.3rem;
+  padding: 0 0.5rem 0 0.55rem;
+}
+.chip-caret {
+  opacity: 0.6;
+}
+/* The accounts and the search to the right, out of the range's way. */
+.filters > .range-bar + * {
+  margin-left: auto;
+}
+/* The words that give way to the icon on a phone. */
+@media (max-width: 599px) {
+  .filters .chip-words {
+    display: none;
+  }
+  .filters > .chip {
+    min-width: 2.15rem;
+    padding: 0;
+  }
+  .filters > .account-chip {
+    gap: 0.25rem;
+    padding: 0 0.45rem 0 0.55rem;
+  }
+}
+/* The calendar's menu and the accounts' list: over the page under the filters, like any
+   menu, each under its button: the range's on the left, the accounts' on the right. The full
+   width on a phone. Too tall for the screen, they scroll. */
+.popover {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0.75rem;
+  z-index: 1;
+  box-sizing: border-box;
+  width: min(24rem, 100% - 1.5rem);
+  max-height: calc(100dvh - var(--sticky-top) - var(--controls-h) - var(--bottom-clear) - 0.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0.25rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  transform-origin: top left;
+  animation: pop 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.account-list {
+  left: auto;
+  right: 0.75rem;
+  transform-origin: top right;
+}
+@media (max-width: 599px) {
+  .popover {
+    width: auto;
+    right: 0.75rem;
+    transform-origin: top center;
+  }
+}
+/* Linear's: from a touch smaller and a touch higher, fading in. */
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .popover {
+    animation: fade 0.1s ease-out;
+  }
+}
+.range-menu ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.menu-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: 2.5rem;
+  padding: 0 0.65rem;
+  border: 0;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+}
+.menu-row:hover {
+  background: var(--hover);
+}
+.menu-row.selected {
+  background: var(--accent-soft);
+  color: var(--link);
+  font-weight: 600;
+}
+.menu-row-text,
+.menu-row-hint {
+  display: block;
+}
+@supports (text-box: trim-both cap alphabetic) {
+  .menu-row-text,
+  .menu-row-hint {
+    text-box: trim-both cap alphabetic;
+  }
+}
+.menu-row-hint {
+  color: var(--text-3);
+  font-size: 0.8rem;
+  font-weight: 500;
 }
 .custom-range {
   display: flex;
   gap: 0.75rem;
-  padding: 0.5rem 0.75rem 0;
+  padding: 0.5rem 0.65rem 0.6rem;
+  border-top: 1px solid var(--border-soft);
+  margin-top: 0.25rem;
+}
+/* Alone in the menu (where every range is on the bar), no line over the dates. */
+.range-menu > .custom-range:first-child {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0.6rem;
 }
 .custom-range label {
   display: flex;
   flex-direction: column;
-  font-size: 0.8rem;
-  font-weight: 700;
-  color: var(--text-2);
-  gap: 0.2rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-3);
+  gap: 0.3rem;
   flex: 1;
+  min-width: 0;
 }
 .custom-range input {
   font: inherit;
   font-weight: 400;
   /* 16px keeps iOS from zooming in on focus. */
   font-size: max(1rem, 16px);
-  padding: 0.35rem 0.6rem;
-  border: 1px solid #d2d6de;
-  border-radius: 0;
+  height: 2.3rem;
+  min-width: 0;
+  padding: 0 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
   background: var(--surface);
   color: var(--text);
 }
-@media (prefers-color-scheme: dark) {
-  .custom-range input {
-    border-color: var(--border);
-  }
+.custom-range input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--ring);
 }
 .account-chip {
-  max-width: 100%;
+  max-width: min(100%, 16rem);
   overflow: hidden;
+}
+.account-count {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+@media (min-width: 600px) {
+  .account-count {
+    display: none;
+  }
+}
+/* A long account name ends in an ellipsis, clipped sideways only, so the descenders show. */
+.account-chip .chip-text {
+  min-width: 0;
+  overflow-x: clip;
+  overflow-y: visible;
   text-overflow: ellipsis;
 }
 .account-list {
   list-style: none;
-  max-width: 32rem;
-  margin: 0.25rem 0.75rem 0;
-  padding: 0.25rem 0;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
 }
 .account-list li {
   display: flex;
   align-items: center;
+  border-radius: var(--radius);
+}
+.account-list li:hover {
+  background: var(--hover);
 }
 .account-list label {
   flex: 1;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.6rem;
   min-width: 0;
-  padding: 0.45rem 0.75rem;
+  padding: 0.55rem 0.65rem;
   cursor: pointer;
 }
+/* Centered on the name's capitals: half of what the line has to spare, less the capitals'
+   rise above the line's middle (measured in the phone's font). */
 .account-list input {
-  margin: 0;
-  width: 1.1rem;
-  height: 1.1rem;
+  flex: none;
+  font: inherit;
+  margin: calc((1lh - 1.05rem) / 2 - 0.08em) 0 0;
+  width: 1.05rem;
+  height: 1.05rem;
   accent-color: var(--accent);
 }
 .account-name {
@@ -726,7 +958,7 @@ a {
 }
 .account-only {
   padding: 0.45rem 0.75rem;
-  font-size: 0.85rem;
+  font-size: 0.82rem;
 }
 
 /* --- Boxes ------------------------------------------------------------------------------- */
@@ -734,8 +966,8 @@ a {
 .card,
 .txns {
   background: var(--surface);
-  border-radius: var(--radius);
-  border-top: 3px solid var(--accent);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
   margin: 0.75rem 0.75rem 0;
 }
@@ -746,19 +978,20 @@ a {
   display: flex;
   flex-direction: column;
   gap: 0.1rem;
-  padding: 0.6rem 0.75rem 0.55rem;
-  border-bottom: 1px solid var(--border-soft);
-  margin-bottom: 0.5rem;
+  padding: 0.75rem 1rem 0.6rem;
+  margin-bottom: 0.25rem;
 }
 .range-label {
-  font-size: 0.82rem;
+  font-size: 0.8rem;
   color: var(--text-3);
 }
 .crumbs {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  font-size: 1.2rem;
+  font-size: 1.08rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   min-height: 1.6rem;
 }
 .crumb {
@@ -772,14 +1005,16 @@ a {
   background: none;
   border: 0;
   padding: 0.1rem 0;
-  color: var(--link);
+  font-weight: 500;
+  color: var(--text-3);
   cursor: pointer;
 }
 .crumb-link:hover {
-  text-decoration: underline;
+  color: var(--link);
 }
 .crumb-sep {
   color: var(--text-3);
+  font-weight: 400;
   margin: 0 0.4rem;
 }
 .chart {
@@ -803,14 +1038,16 @@ a {
 .ranked-row {
   width: 100%;
   display: grid;
-  grid-template-columns: 0.75rem 1fr auto 2.6rem 0.8rem;
+  grid-template-columns: 0.6rem 1fr auto 2.6rem 0.8rem;
   align-items: center;
   gap: 0.6rem;
+  min-height: 2.75rem;
   background: none;
   border: 0;
   border-top: 1px solid var(--border-soft);
-  padding: 0.55rem 0.75rem;
+  padding: 0.5rem 1rem;
   text-align: left;
+  color: var(--text);
   cursor: pointer;
 }
 .ranked li:first-child .ranked-row {
@@ -821,12 +1058,15 @@ a {
 }
 .ranked-row.selected {
   background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent);
 }
+.ranked-row.selected .ranked-label {
+  font-weight: 600;
+}
+/* A category's dot, as in the sheet's category picker. */
 .swatch {
-  width: 0.75rem;
-  height: 0.75rem;
-  border-radius: 2px;
+  width: 0.6rem;
+  height: 0.6rem;
+  border-radius: 50%;
 }
 .ranked-label {
   overflow: hidden;
@@ -844,17 +1084,20 @@ a {
   font-size: 0.85rem;
 }
 .chev {
+  display: block;
   color: var(--text-3);
 }
 .btn-quiet {
   background: none;
   border: 0;
+  border-radius: var(--radius);
   color: var(--link);
+  font-weight: 500;
   padding: 0.6rem;
   cursor: pointer;
 }
 .btn-quiet:hover {
-  text-decoration: underline;
+  background: var(--hover);
 }
 .show-all {
   display: block;
@@ -889,11 +1132,12 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  font-size: 1.2rem;
-  font-weight: 400;
+  font-size: 1.08rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--text);
   margin: 0;
-  padding: 0.6rem 0.75rem 0.55rem;
+  padding: 0.7rem 1rem 0.6rem;
   border-bottom: 1px solid var(--border-soft);
 }
 
@@ -908,8 +1152,12 @@ a {
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
+.txn-totals {
+  font-weight: 400;
+  letter-spacing: 0;
+}
 .txn-totals strong {
-  font-weight: 700;
+  font-weight: 600;
 }
 /* Money in − money out: on the same line, or on the next one whole. */
 .txn-totals-parts {
@@ -924,12 +1172,11 @@ a {
   top: var(--sticky-top);
   z-index: var(--z-sticky-head);
   background: var(--bg);
-  padding-bottom: 0.4rem;
+  padding-bottom: 0.25rem;
 }
-.search-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
+/* An open menu lies over the transactions' header, which sticks at the same level. */
+.controls:has(.popover) {
+  z-index: var(--z-topbar);
 }
 /* The Search button opens into the box, in its place, taking the rest of the line. */
 .search-box {
@@ -938,27 +1185,41 @@ a {
   display: flex;
   align-items: center;
   gap: 0.25rem;
+  height: 2.15rem;
   background: var(--surface);
-  border: 1px solid var(--accent);
+  border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0 0 0 0.6rem;
+  padding: 0 0 0 0.65rem;
   animation: grow 0.15s ease-out;
   transform-origin: left center;
 }
+/* On a phone, the open search is a line of its own, under the range. */
+@media (max-width: 599px) {
+  .search-box {
+    flex-basis: 100%;
+  }
+}
+@media (min-width: 600px) {
+  .search-box {
+    flex: 0 1 18rem;
+  }
+}
 .search-box:focus-within {
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: var(--ring);
 }
 .search-icon {
   display: grid;
-  color: var(--accent);
+  color: var(--text-3);
 }
 .search-input {
   flex: 1;
   min-width: 0;
+  height: 100%;
   font: inherit;
   /* 16px keeps iOS from zooming in on focus. */
   font-size: max(1rem, 16px);
-  padding: 0.3rem 0.35rem;
+  padding: 0 0.35rem;
   border: 0;
   background: none;
   color: var(--text);
@@ -989,18 +1250,31 @@ a {
 }
 .search-status {
   margin: 0;
-  padding: 0.35rem 0.75rem 0;
+  padding: 0.4rem 0.8rem 0;
   font-size: 0.8rem;
   color: var(--text-3);
 }
 .search-status strong,
 .search-scope {
   color: var(--text-2);
-  font-weight: 700;
+  font-weight: 600;
 }
-/* The chart says it is narrowed too: its top edge in dashes. */
+/* Read out, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+/* The chart says it is narrowed too: its edge in the accent's dashes. */
 .chart-card.searched {
-  border-top-style: dashed;
+  border-style: dashed;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
 }
 .search-empty {
   align-content: center;
@@ -1022,94 +1296,13 @@ a {
   scroll-margin-top: calc(var(--sticky-top) + var(--controls-h));
 }
 
-/* --- The rules tab's search: an icon that opens into a bar, in place ----------------------- */
-
-.txn-search-open {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  margin: -0.3rem -0.35rem -0.3rem 0;
-  border: 0;
-  border-radius: var(--radius);
-  background: none;
-  color: var(--text-3);
-  cursor: pointer;
-}
-.txn-search-open:hover,
-.txn-search-open:focus-visible {
-  background: var(--hover);
-  color: var(--accent);
-}
-.txn-search {
-  display: flex;
-  align-items: center;
-  gap: 0.25rem;
-  padding: 0.45rem 0.5rem 0.25rem 0.75rem;
-  animation: grow 0.15s ease-out;
-  transform-origin: right center;
-}
 @keyframes grow {
   from {
     opacity: 0;
     transform: scaleX(0.6);
   }
 }
-.txn-search-icon {
-  display: grid;
-  color: var(--accent);
-  margin-right: 0.25rem;
-}
-.txn-search-input {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-  /* 16px keeps iOS from zooming in on focus. */
-  font-size: max(1rem, 16px);
-  padding: 0.35rem 0.5rem;
-  border: 1px solid #d2d6de;
-  border-radius: 0;
-  background: var(--surface);
-  color: var(--text);
-}
-.txn-search-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-.txn-search-input::-webkit-search-cancel-button {
-  display: none;
-}
-@media (prefers-color-scheme: dark) {
-  .txn-search-input {
-    border-color: var(--border);
-  }
-}
-.txn-search-close {
-  flex: none;
-  border: 0;
-  background: none;
-  font-size: 1.5rem;
-  font-weight: 700;
-  line-height: 1;
-  color: var(--text);
-  opacity: 0.35;
-  padding: 0.2rem 0.45rem;
-  cursor: pointer;
-}
-.txn-search-close:hover {
-  opacity: 0.6;
-}
-.txn-search-status {
-  margin: 0;
-  padding: 0 0.75rem 0.4rem;
-  font-size: 0.8rem;
-  color: var(--text-3);
-}
-.txn-search-scope {
-  color: var(--text-2);
-  font-weight: 700;
-}
+
 .txn-list mark,
 .ranked mark,
 .builder-list mark {
@@ -1143,10 +1336,12 @@ a {
   padding: 0;
 }
 .txn-date {
-  font-size: 0.8rem;
-  font-weight: 700;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
   color: var(--text-3);
-  padding: 0.35rem 0.75rem;
+  padding: 0.4rem 1rem;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border-soft);
 }
@@ -1165,7 +1360,7 @@ a {
   gap: 0.75rem;
   background: none;
   border: 0;
-  padding: 0.5rem 0.75rem;
+  padding: 0.55rem 1rem;
   min-height: 3.25rem;
   text-align: left;
   cursor: pointer;
@@ -1188,7 +1383,8 @@ a {
   gap: 0.1rem;
 }
 .txn-merchant {
-  color: var(--link);
+  color: var(--text);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1231,12 +1427,12 @@ a {
   /* Inline-block, not flex: in a sentence it then sits on the text's baseline, not the icon's. */
   display: inline-block;
   font-size: 0.7rem;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
   white-space: nowrap;
-  border: 1px solid var(--prov);
-  border-radius: 0.25em;
-  padding: 0.2em 0.45em 0.25em;
+  border: 1px solid color-mix(in srgb, var(--prov) 60%, transparent);
+  border-radius: 999px;
+  padding: 0.2em 0.55em 0.25em;
   background: none;
   color: var(--prov);
 }
@@ -1244,7 +1440,7 @@ a {
 @supports (text-box: trim-both cap alphabetic) {
   .prov {
     text-box: trim-both cap alphabetic;
-    padding: 0.32em 0.45em;
+    padding: 0.32em 0.55em;
   }
 }
 .prov-you {
@@ -1304,7 +1500,7 @@ a {
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(0 0 0 / 50%);
+  background: rgb(10 12 16 / 42%);
   z-index: 20;
   display: flex;
   align-items: flex-end;
@@ -1318,20 +1514,20 @@ a {
   max-height: 88vh;
   /* vh is the height with the browser's bars hidden; dvh is what's visible right now. */
   max-height: 88dvh;
-  border-radius: 6px 6px 0 0;
+  border-radius: 16px 16px 0 0;
   display: flex;
   flex-direction: column;
   outline: none;
   animation: rise 0.2s ease-out;
   padding-bottom: env(safe-area-inset-bottom);
-  box-shadow: 0 5px 15px rgb(0 0 0 / 50%);
+  box-shadow: var(--shadow-pop);
 }
 @media (min-width: 720px) {
   .sheet-backdrop {
     align-items: center;
   }
   .sheet {
-    border-radius: 6px;
+    border-radius: 14px;
     max-height: 80vh;
     max-height: 80dvh;
   }
@@ -1368,8 +1564,9 @@ a {
 }
 .sheet-header h2 {
   margin: 0;
-  font-size: 1.3rem;
-  font-weight: 400;
+  font-size: 1.2rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .sheet-merchant {
   display: flex;
@@ -1400,9 +1597,9 @@ a {
   align-items: center;
   gap: 0.25rem;
   font-size: 0.75rem;
-  padding: 0.15rem 0.45rem;
+  padding: 0.15rem 0.55rem;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 999px;
   background: var(--btn);
   color: var(--btn-ink);
   position: relative;
@@ -1435,8 +1632,8 @@ a {
   font-size: 0.7rem;
   font-weight: 700;
   line-height: 1;
-  border-radius: 0.25em;
-  padding: 0.25em 0.55em 0.3em;
+  border-radius: 999px;
+  padding: 0.25em 0.6em 0.3em;
   background: var(--label-default);
   color: var(--label-default-ink);
 }
@@ -1499,7 +1696,9 @@ a {
   display: inline-flex;
   flex-direction: column;
   align-items: flex-start;
-  padding: 0.35rem 0.7rem;
+  height: auto;
+  padding: 0.35rem 0.75rem;
+  border-radius: 999px;
   line-height: 1.2;
 }
 .chip-parent {
@@ -1517,19 +1716,15 @@ a {
   /* 16px keeps iOS from zooming in on focus. */
   font-size: max(1rem, 16px);
   padding: 0.45rem 0.75rem;
-  border-radius: 0;
-  border: 1px solid #d2d6de;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
 }
 .search:focus {
   outline: none;
   border-color: var(--accent);
-}
-@media (prefers-color-scheme: dark) {
-  .search {
-    border-color: var(--border);
-  }
+  box-shadow: var(--ring);
 }
 .tree-group {
   border-top: 1px solid var(--border-soft);
@@ -1560,14 +1755,14 @@ a {
   padding-left: 1.4rem;
 }
 .cat-option.selected {
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--accent-soft);
+  color: var(--link);
 }
 .cat-current {
   font-size: 0.7rem;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1;
-  border-radius: 0.25em;
+  border-radius: 999px;
   padding: 0.25em 0.55em 0.3em;
   background: var(--label-default);
   color: var(--label-default-ink);
@@ -1588,7 +1783,7 @@ a {
   flex-direction: column;
   gap: 0.6rem;
   background: var(--surface);
-  border-radius: 0 0 6px 6px;
+  border-radius: 0 0 14px 14px;
 }
 .toggle-row {
   display: flex;
@@ -1631,10 +1826,9 @@ a {
 /* AdminLTE's "callout callout-info". */
 .rule-preview {
   font-size: 0.9rem;
-  background: var(--surface-2);
-  border-left: 4px solid var(--accent);
+  background: var(--accent-soft);
   border-radius: var(--radius);
-  padding: 0.55rem 0.75rem;
+  padding: 0.6rem 0.8rem;
 }
 .check-row {
   display: flex;
@@ -1656,6 +1850,8 @@ a {
   border-radius: var(--radius);
   background: var(--accent);
   color: var(--accent-ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(16 24 40 / 12%), inset 0 1px 0 rgb(255 255 255 / 14%);
   padding: 0.6rem 1rem;
   cursor: pointer;
   overflow: hidden;
@@ -1678,9 +1874,6 @@ a {
 @media (min-width: 1000px) {
   :root {
     --page-max: 1200px;
-  }
-  .brand {
-    width: 230px;
   }
   .content {
     display: grid;
@@ -1724,9 +1917,8 @@ a {
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-left: 3px solid var(--accent);
-  border-radius: var(--radius);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 25%);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
   font-size: 0.93rem;
   z-index: 29;
   animation: rise 0.2s ease-out;
@@ -1734,7 +1926,7 @@ a {
 .update-reload {
   flex: none;
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--accent-ink);
   background: var(--accent);
   border: 1px solid var(--accent-dark);
@@ -1761,33 +1953,82 @@ a {
   left: calc(50% + var(--rail-w) / 2);
   bottom: calc(1rem + var(--bottom-clear));
   transform: translateX(-50%);
-  background: #00a65a;
-  border: 1px solid #008d4c;
-  color: #fff;
+  background: #1f2329;
+  border: 1px solid rgb(255 255 255 / 8%);
+  color: #f3f4f6;
   padding: 0.7rem 1rem;
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   font-size: 0.93rem;
+  font-weight: 500;
   width: max-content;
   max-width: calc(100% - 2rem);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 25%);
+  box-shadow: var(--shadow-pop);
   z-index: 30;
   animation: rise 0.2s ease-out;
 }
+/* What it did, in its color: a check's green, or an error's red. */
+.toast::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-right: 0.6rem;
+  border-radius: 50%;
+  background: #45c08a;
+  vertical-align: 0.08em;
+}
 .toast.error {
-  background: #dd4b39;
-  border-color: #d73925;
+  background: #b8352d;
+  border-color: #a12d26;
+  color: #fff;
+}
+.toast.error::before {
+  background: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  .toast {
+    background: #2b2d33;
+  }
 }
 
 /* --- Rules builder: groups of transactions missing a merchant or a category --------------- */
 
-.builder {
-  max-width: 760px;
-  margin: 0 auto;
+/* The same frame as the reports: the filters across the top, the cards under them at the
+   reports' edges. Wide, two columns: what needs a rule, beside recurring and the rules. */
+.rules-sections {
+  padding: 0 0.75rem;
+}
+.rules-sections > .rules-section {
+  margin: 0.75rem 0 0;
+}
+@media (min-width: 1000px) {
+  /* What needs a rule over the rules it becomes, on the left; recurring beside them. Any room
+     the recurring card leaves goes under the rules, not between the two. */
+  .rules-sections {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: 0 1rem;
+    align-items: start;
+  }
+  .rules-sections > .rules-section {
+    grid-column: 1;
+  }
+  .rules-sections > [data-testid="recurring-section"] {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  /* A filter that leaves one card, or no recurring card, gives the full width. */
+  .rules-sections > .rules-section:only-child,
+  .rules-sections:not(:has(> [data-testid="recurring-section"])) > .rules-section {
+    grid-column: 1 / -1;
+  }
 }
 .builder-title {
   margin: 0;
-  font-size: 1.1rem;
-  font-weight: 400;
+  font-size: 1.05rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }
 /* AdminLTE's "description-block"s, side by side. */
 .builder-stats {
@@ -1805,16 +2046,19 @@ a {
   border-left: 1px solid var(--border-soft);
 }
 .builder-stats dt {
-  font-size: 0.75rem;
-  font-weight: 700;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--text-2);
+  color: var(--text-3);
 }
 .builder-stats dd {
   margin: 0;
 }
 .builder-stats dd:nth-of-type(1) {
   font-size: 1.5rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
 .builder-stats dd.muted {
@@ -1826,15 +2070,38 @@ a {
 }
 /* The filters, the date range's button group, in one line under the tabs, held there while
    the page scrolls under them. */
-.rules-filters {
+.rules-filters,
+.rules-searchbar {
   position: sticky;
   top: var(--sticky-top);
   z-index: 5;
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  padding: 0.75rem;
+  padding: 0.75rem 0.75rem 0.25rem;
   background: var(--bg);
+}
+.rules-searchbar {
+  flex-wrap: wrap;
+}
+.rules-searchbar .search-box {
+  flex: 1 1 100%;
+}
+.rules-searchbar .search-status {
+  padding: 0 0.05rem;
+}
+/* The search at the right edge, as in the reports: an icon on a phone. */
+.rules-filters .search-chip {
+  margin-left: auto;
+}
+@media (max-width: 599px) {
+  .rules-filters .chip-words {
+    display: none;
+  }
+  .rules-filters .search-chip {
+    width: 2.15rem;
+    padding: 0;
+  }
 }
 .rules-filters .chip-count {
   margin-left: 0.3em;
@@ -1842,37 +2109,55 @@ a {
 /* On a phone, a little smaller, so all four fit with the search. */
 @media (max-width: 480px) {
   .rules-filters .chip {
-    padding: 0.35rem 0.55rem;
+    padding: 0 0.45rem;
     font-size: 0.8rem;
   }
 }
-.rules-search-open {
-  margin: 0 -0.25rem 0 auto;
+.rules-filters .range-bar {
+  flex: 0 1 auto;
 }
 .chip-count {
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   opacity: 0.75;
 }
-.rules-section {
-  margin: 0 0.75rem 0.9rem;
-}
+/* A card's head as in the reports: the title, what it holds under it, the action at the
+   right of the title. */
 .rules-section-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.6rem 0.75rem 0.5rem;
-  border-bottom: 1px solid var(--border-soft);
+  column-gap: 0.75rem;
+  row-gap: 0.1rem;
+  padding: 0.75rem 1rem 0.6rem;
 }
 .rules-section-head h2 {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
   margin: 0;
-  font-size: 1.05rem;
+  font-size: 1.08rem;
   font-weight: 600;
+  letter-spacing: -0.01em;
 }
 .rules-section-head .muted {
+  grid-column: 1;
+  grid-row: 2;
   font-size: 0.8rem;
-  text-align: right;
+}
+.rules-section-head .rules-head-end {
+  display: contents;
+}
+.rules-section-head .rules-head-end > :is(button, a) {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: end;
+}
+/* Its words at the card's edge, like "+ Add", the padding (for the hover) past it. */
+.rules-section-head .gift-new {
+  margin-right: -0.5rem;
 }
 .rules-search {
   padding: 0.5rem 0.75rem;
@@ -1925,8 +2210,9 @@ a {
   text-align: left;
   background: none;
   border: 0;
-  padding: 0.65rem 0.75rem;
+  padding: 0.65rem 1rem;
   cursor: pointer;
+  color: var(--text);
 }
 .builder-group:hover {
   background: var(--hover);
@@ -1981,17 +2267,18 @@ a {
   align-items: center;
   height: 1.75em;
   font-size: 0.72rem;
-  font-weight: 700;
-  border-radius: 0.25em;
-  padding: 0 0.5em;
-  color: #fff;
+  font-weight: 600;
+  border-radius: 999px;
+  padding: 0 0.6em;
   font-variant-numeric: tabular-nums;
 }
 .confidence-high {
-  background: var(--inflow);
+  background: color-mix(in srgb, var(--inflow) 16%, transparent);
+  color: var(--inflow);
 }
 .confidence-medium {
-  background: var(--warning);
+  background: color-mix(in srgb, var(--warning) 18%, transparent);
+  color: var(--prov-pending);
 }
 .confidence-low {
   background: var(--label-default);
@@ -2064,7 +2351,6 @@ a {
 }
 .candidate.selected {
   border-color: var(--accent);
-  box-shadow: inset 3px 0 0 var(--accent);
   background: var(--accent-soft);
 }
 .candidate-head {
@@ -2182,15 +2468,12 @@ a {
 .toggle-text .sheet-hint {
   margin: 0;
 }
-.rules-head-end {
-  display: flex;
-  align-items: baseline;
-  gap: 0.6rem;
+/* Inline, not flex: on the heading's baseline, beside it; the icon level with the capitals. */
+.gift-new .gift-icon {
+  vertical-align: -0.2em;
 }
 .gift-new {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
+  display: inline-block;
   padding: 0.25rem 0.5rem;
   font-size: 0.85rem;
   white-space: nowrap;
@@ -2250,7 +2533,7 @@ a {
 }
 .rec-subhead {
   margin: 0;
-  padding: 0.5rem 0.75rem 0.15rem;
+  padding: 0.5rem 1rem 0.15rem;
   font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.04em;
@@ -2285,7 +2568,7 @@ a {
   gap: 0.4rem;
 }
 .rec-cadences .chip {
-  border-radius: 999px;
+  border-radius: var(--radius);
 }
 .rec-bars {
   display: flex;
@@ -2309,15 +2592,13 @@ a {
 }
 
 /* Under the reports' chart. */
-.rec-card {
-  border-top-color: var(--recurring);
-}
+
 .rec-card-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
   gap: 0.75rem;
-  padding: 0.6rem 0.75rem 0.4rem;
+  padding: 0.7rem 1rem 0.4rem;
 }
 .rec-card-head h2 {
   margin: 0;
@@ -2335,6 +2616,8 @@ a {
 }
 .rec-card-total strong {
   font-size: 1.35rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   line-height: 1.1;
   font-variant-numeric: tabular-nums;
   color: var(--text);
@@ -2343,7 +2626,7 @@ a {
   display: flex;
   flex-direction: column;
   gap: 0.3rem;
-  padding: 0 0.75rem 0.6rem;
+  padding: 0 1rem 0.6rem;
   font-size: 0.8rem;
   border-bottom: 1px solid var(--border-soft);
 }
@@ -2371,7 +2654,7 @@ a {
   background: none;
   border: 0;
   border-top: 1px solid var(--border-soft);
-  padding: 0.5rem 0.75rem;
+  padding: 0.5rem 1rem;
   text-align: left;
   cursor: pointer;
   color: inherit;
@@ -2629,6 +2912,12 @@ h2.ts-title-merchant {
   align-items: center;
   justify-content: space-between;
   gap: 0.75rem;
+}
+/* Trimmed to its capitals, so the switch centers on the letters, not the line box. */
+@supports (text-box: trim-both cap alphabetic) {
+  .ts-gift > .muted {
+    text-box: trim-both cap alphabetic;
+  }
 }
 .ts-actions {
   display: flex;
@@ -3048,7 +3337,7 @@ h2.ts-title-merchant {
   padding: 0;
 }
 .check-list li {
-  padding: 0.65rem 0.75rem 0.7rem;
+  padding: 0.65rem 1rem 0.7rem;
   border-top: 1px solid var(--border-soft);
 }
 .check-list li:first-child {
@@ -3069,11 +3358,11 @@ h2.ts-title-merchant {
 }
 .check-kind {
   font-size: 0.66rem;
-  font-weight: 700;
+  font-weight: 600;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  padding: 0.15em 0.45em;
-  border-radius: 0.25em;
+  padding: 0.15em 0.55em;
+  border-radius: 999px;
   margin-right: 0.4rem;
   vertical-align: 0.1em;
   background: var(--accent-soft);
@@ -3108,11 +3397,13 @@ h2.ts-title-merchant {
   height: 1.9rem;
   font-size: 0.85rem;
   padding: 0 0.75rem;
+  border-radius: var(--radius);
 }
 .check-actions .chip.check-go {
   background: var(--accent);
   border-color: var(--accent-dark);
   color: var(--accent-ink);
+  font-weight: 600;
 }
 .rec-ended .builder-group-label,
 .rec-ended .builder-group-total {
@@ -3130,7 +3421,7 @@ h2.ts-title-merchant {
   justify-content: space-between;
   align-items: baseline;
   gap: 0.75rem;
-  padding: 0.5rem 0.75rem 0.3rem;
+  padding: 0.5rem 1rem 0.3rem;
   border-top: 1px solid var(--border-soft);
   font-size: 0.85rem;
 }

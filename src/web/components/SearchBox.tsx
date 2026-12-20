@@ -55,10 +55,13 @@ interface StatusProps {
   scope: string;
 }
 
-/** Under the filters while searching: how much of the selection matches. */
+/**
+ * How much of the selection matches, for a screen reader only: on screen, the transactions'
+ * count and the chart already say it, and a line under the filters would push the page down.
+ */
 export function SearchStatus({ applied, searching, matched, total, scope }: StatusProps) {
   return (
-    <p className="search-status" aria-live="polite" data-testid="search-status" data-query={applied}>
+    <p className="search-status visually-hidden" aria-live="polite" data-testid="search-status" data-query={applied}>
       {searching ? (
         <>
           <strong data-testid="search-count">{matched.toLocaleString("en-US")}</strong> of {total.toLocaleString("en-US")} in{" "}

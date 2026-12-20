@@ -11,6 +11,7 @@ import { ruleDefinitionSchema, type RuleDefinition } from "../shared/rules.js";
 import { api, ApiError, isOffline, login, type ReportQuery } from "./api.js";
 import { CategoryTree } from "./categories.js";
 import { AccountFilter } from "./components/AccountFilter.js";
+import { DateInput } from "./components/DateInput.js";
 import { Chart } from "./components/Chart.js";
 import { TxnSheet } from "./components/TxnSheet.js";
 import { SearchBox, SearchStatus } from "./components/SearchBox.js";
@@ -41,11 +42,12 @@ import {
 } from "./recurring.js";
 import { TxnList } from "./components/TxnList.js";
 import { applyRule, fillGroups, upsertRule, useLedger, type Change, type LedgerState } from "./ledger.js";
-import { formatDate, formatMoneyShort, formatRange, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_TITLES } from "./format.js";
+import { useDismiss } from "./dismiss.js";
+import { formatDate, formatMoneyShort, formatRange, formatRangeShort, dataAsOf, formatSyncTime, isPreset, presetRange, rangeAsOf, RANGE_LABELS, RANGE_NAMES, RANGE_TITLES } from "./format.js";
 import { clearSnapshot, loadSnapshot, saveSnapshot, type Snapshot } from "./store.js";
 import { useUpdateReady } from "./sw-client.js";
 import { ruleTitle } from "./rules-text.js";
-import { chartTheme, useDarkMode } from "./theme.js";
+import { chartTheme, useDarkMode, useMediaQuery } from "./theme.js";
 import { parseQuery, TxnSearch } from "./search.js";
 
 // ---------------------------------------------------------------------------------------
@@ -116,6 +118,41 @@ function writeUrl(v: ViewState, push: boolean) {
  * Next to the title while the data on screen is not the server's latest. Signed out, the
  * button at the end of the bar says it instead: it turns into "Log in".
  */
+/** The app's mark, the icon's donut, beside its name in the top bar. */
+function BrandMark() {
+  return (
+    <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+      <rect width="32" height="32" rx="8" fill="#141b2d" />
+      <g fill="none" strokeWidth="5" transform="rotate(-90 16 16)">
+        <circle cx="16" cy="16" r="9" stroke="#3987e5" strokeDasharray="23.8 56.5" />
+        <circle cx="16" cy="16" r="9" stroke="#eb6834" strokeDasharray="14.7 56.5" strokeDashoffset="-23.8" />
+        <circle cx="16" cy="16" r="9" stroke="#1baf7a" strokeDasharray="10.2 56.5" strokeDashoffset="-38.5" />
+        <circle cx="16" cy="16" r="9" stroke="#eda100" strokeDasharray="7.8 56.5" strokeDashoffset="-48.7" />
+      </g>
+    </svg>
+  );
+}
+
+function CalendarIcon() {
+  return (
+    <svg className="chip-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false">
+      <rect x="2" y="3" width="12" height="11" rx="2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+      <path d="M2 6.5h12M5.5 1.75v2.5M10.5 1.75v2.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function CaretIcon() {
+  return (
+    <svg className="chip-icon chip-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+      <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** The ranges on the bar, where the report has them; the rest are under the calendar. */
+const PINNED_RANGES: RangePreset[] = ["30d", "12m"];
+
 function SyncStatus({ state, fetchedAt, onRetry }: { state: Exclude<SyncState, "fresh" | "signed-out">; fetchedAt: number | null; onRetry(): void }) {
   // The time is left out where the top bar is narrow; the title still has it.
   const asOf = fetchedAt ? <span className="sync-time"> · {formatSyncTime(fetchedAt)}</span> : null;
@@ -178,7 +215,11 @@ export function App() {
   const [toast, setToast] = useState<Toast | null>(null);
   const [flash, setFlash] = useState<Set<number>>(new Set());
   const [showAllRows, setShowAllRows] = useState(false);
-  const [customOpen, setCustomOpen] = useState(false);
+  /** The calendar's menu: the ranges besides 30 days and a year, and custom dates. */
+  const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
+  const rangeMoreRef = useRef<HTMLButtonElement>(null);
+  const rangeMenuRef = useRef<HTMLDivElement>(null);
+  useDismiss(rangeMenuOpen, useCallback(() => setRangeMenuOpen(false), []), rangeMoreRef, rangeMenuRef);
   /** After logging out: whether the server ended the session too (it may be out of reach). */
   const [loggedOut, setLoggedOut] = useState<{ serverEnded: boolean } | null>(null);
   const dark = useDarkMode();
@@ -192,6 +233,11 @@ export function App() {
   const view = useMemo(() => rangeAsOf(urlView, asOf), [urlView, asOf]);
 
   const report = findReport(view.reportId) ?? REPORTS[0]!;
+  // Where there is room (the words come back on the buttons there too), every range is on the
+  // bar and the calendar is for custom dates; on a phone, only the two in daily use.
+  const roomy = useMediaQuery("(min-width: 600px)");
+  const pinned = roomy ? report.ranges : report.ranges.filter((p) => PINNED_RANGES.includes(p));
+  const others = report.ranges.filter((p) => !pinned.includes(p));
   const onBuilder = view.reportId === BUILDER;
 
   // --- Changes: shown at once, saved in the background, undone if the server refuses -------
@@ -346,10 +392,10 @@ export function App() {
     if (JSON.stringify(next) !== JSON.stringify(view.accounts)) navigate({ ...view, accounts: next }, false);
   }, [accounts, view, navigate]);
 
-  // The custom dates are only open on a custom range: a preset (picked, a report tab's default,
-  // or reached with the back button) closes them.
+  // The range menu closes on a preset (picked, a report tab's default, or reached with the back
+  // button); custom dates keep it open, to change them.
   useEffect(() => {
-    if (view.range) setCustomOpen(false);
+    if (view.range) setRangeMenuOpen(false);
   }, [view.range]);
 
   // The chart and the list, from scratch on every change of the view (report, range, accounts,
@@ -774,8 +820,9 @@ export function App() {
           <div className="navbar">
             <h1 className="brand">
               <a href="/reports/">
-                <span>
-                  <b>Fin</b> reports
+                <BrandMark />
+                <span className="brand-name">
+                  <b>Fin</b> <span className="brand-rest">reports</span>
                 </span>
               </a>
             </h1>
@@ -818,12 +865,13 @@ export function App() {
       )}
       {/* The navbar scrolls away; this keeps the status bar's strip (an installed app's) opaque. */}
       <div className="safe-top" aria-hidden="true" data-testid="safe-top" />
-      <header className="topbar">
+      <header className="topbar" data-dismiss-pass>
         <div className="navbar">
           <h1 className="brand">
             <a href={view.accounts || view.q?.trim() ? `/reports/?${new URLSearchParams({ ...(view.accounts ? { accounts: view.accounts.map(encodeURIComponent).join(",") } : {}), ...(view.q?.trim() ? { q: view.q } : {}) })}` : "/reports/"}>
-              <span>
-                <b>Fin</b> reports
+              <BrandMark />
+              <span className="brand-name">
+                <b>Fin</b> <span className="brand-rest">reports</span>
               </span>
             </a>
           </h1>
@@ -873,7 +921,7 @@ export function App() {
           )}
         </div>
       </header>
-      <nav className="tabs" aria-label="Reports" ref={tabsRef}>
+      <nav className="tabs" aria-label="Reports" ref={tabsRef} data-dismiss-pass>
           {REPORTS.map((r) => (
             <button
               key={r.id}
@@ -956,13 +1004,65 @@ export function App() {
               title="Search the chart and transactions"
               data-testid="search-open"
             >
-              <SearchIcon /> Search
+              <SearchIcon /> <span className="chip-words chip-text">Search</span>
             </button>
           )
         }
+        popover={
+          rangeMenuOpen && (
+        <div ref={rangeMenuRef} className="popover range-menu" data-testid="range-menu">
+          {others.length > 0 && (
+          <ul role="group" aria-label="Other ranges">
+            {others.map((p) => (
+              <li key={p}>
+                <button
+                  type="button"
+                  className={`menu-row${view.range === p ? " selected" : ""}`}
+                  onClick={() => {
+                    navigate({ ...view, ...presetView(p), path: [] }, false);
+                    setRangeMenuOpen(false);
+                  }}
+                  aria-pressed={view.range === p}
+                  title={RANGE_TITLES[p]}
+                  data-testid={`range-${p}`}
+                >
+                  <span className="menu-row-text">{RANGE_NAMES[p]}</span>
+                  <span className="menu-row-hint">{RANGE_LABELS[p]}</span>
+                </button>
+              </li>
+            ))}
+            <li>
+              <button
+                type="button"
+                className={`menu-row${view.range ? "" : " selected"}`}
+                // From here on the range is these dates, not a preset, and the URL says so.
+                onClick={() => view.range && navigate({ ...view, range: null }, false)}
+                aria-pressed={!view.range}
+                data-testid="range-custom"
+              >
+                <span className="menu-row-text">Custom dates</span>
+              </button>
+            </li>
+          </ul>
+          )}
+          {!view.range && (
+            <div className="custom-range">
+              <label>
+                From
+                <DateInput value={view.from} max={view.to} onCommit={(from) => navigate({ ...view, range: null, from, path: [] }, false)} />
+              </label>
+              <label>
+                To
+                <DateInput value={view.to} min={view.from} max={asOf} onCommit={(to) => navigate({ ...view, range: null, to, path: [] }, false)} />
+              </label>
+            </div>
+          )}
+        </div>
+      )
+        }
       >
       <div className="range-bar" role="group" aria-label="Date range">
-        {report.ranges.map((p) => (
+        {pinned.map((p) => (
           <button
             key={p}
             type="button"
@@ -972,46 +1072,42 @@ export function App() {
             title={RANGE_TITLES[p]}
             aria-label={RANGE_TITLES[p]}
           >
-            {RANGE_LABELS[p]}
+            <span className="chip-text">{RANGE_LABELS[p]}</span>
           </button>
         ))}
         <button
           type="button"
-          className={`chip${view.range ? "" : " selected"}`}
+          ref={rangeMoreRef}
+          className={`chip range-more${view.range && pinned.includes(view.range) ? "" : " selected"}`}
           onClick={() => {
-            // From here on the range is these dates, not a preset, and the URL says so.
-            if (!customOpen && view.range) navigate({ ...view, range: null }, false);
-            setCustomOpen((o) => !o);
+            // With no other ranges to list, the calendar goes straight to custom dates.
+            if (!rangeMenuOpen && !others.length && view.range) navigate({ ...view, range: null }, false);
+            setRangeMenuOpen((o) => !o);
           }}
-          data-testid="range-custom"
+          aria-expanded={rangeMenuOpen}
+          aria-label={
+            !view.range
+              ? `Custom dates: ${formatRange(view.from, view.to)}`
+              : !pinned.includes(view.range)
+                ? `Other ranges: ${RANGE_TITLES[view.range]}`
+                : others.length
+                  ? "Other ranges"
+                  : "Custom dates"
+          }
+          title={others.length ? "Other ranges" : "Custom dates"}
+          data-testid="range-more"
         >
-          Custom
+          <CalendarIcon />
+          {/* What it holds, so a glance says what is picked: another range, or the dates. */}
+          {view.range ? (
+            !pinned.includes(view.range) && <span className="chip-text">{RANGE_LABELS[view.range]}</span>
+          ) : (
+            <span className="chip-text range-dates" data-testid="range-more-dates">{formatRangeShort(view.from, view.to, asOf, !roomy)}</span>
+          )}
+          <CaretIcon />
         </button>
       </div>
       </AccountFilter>
-      {customOpen && (
-        <div className="custom-range">
-          <label>
-            From
-            <input
-              type="date"
-              value={view.from}
-              max={view.to}
-              onChange={(e) => e.target.value && navigate({ ...view, range: null, from: e.target.value, path: [] }, false)}
-            />
-          </label>
-          <label>
-            To
-            <input
-              type="date"
-              value={view.to}
-              min={view.from}
-              max={asOf}
-              onChange={(e) => e.target.value && navigate({ ...view, range: null, to: e.target.value, path: [] }, false)}
-            />
-          </label>
-        </div>
-      )}
 
       {view.q !== null && (
         <SearchStatus applied={filterQuery} searching={filtering} matched={listTxns.length} total={selected} scope={data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} />
@@ -1085,7 +1181,11 @@ export function App() {
                       <span className="ranked-label"><Hl text={report.rowLabel ? report.rowLabel(r) : r.label} terms={terms} /></span>
                       <span className="ranked-value">{formatMoneyShort(r.value)}</span>
                       <span className="ranked-share">{share}%</span>
-                      {data?.canDrill && <span className="chev" aria-hidden="true">›</span>}
+                      {data?.canDrill && (
+                        <svg className="chev" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" focusable="false">
+                          <path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
+                      )}
                     </button>
                   </li>
                 );
