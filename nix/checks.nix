@@ -24,11 +24,13 @@
       // attrs);
 in
   {
-    # Typecheck and the unit tests, each test file against a throwaway PostgreSQL.
+    # Typecheck, the CSS lint (the UX rules it can see), and the unit tests, each test file
+    # against a throwaway PostgreSQL.
     tests = check "tests" {
       checkPhase = ''
         runHook preCheck
         npm run typecheck
+        npm run lint
         npm test
         runHook postCheck
       '';

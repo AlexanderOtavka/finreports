@@ -2,17 +2,24 @@ import { useEffect, type RefObject } from "react";
 
 /**
  * Closes a popover (the range menu, the accounts' list) on a press outside it, focus moving out
- * of it, or Escape. The refs are what counts as inside: the popover and the button that opens
- * it, so the button's own tap still toggles it.
+ * of it, or Escape. The refs are what counts as inside: the button that opens it, first, and the
+ * popover, so the button's own tap still toggles it. Escape from inside puts the focus back on
+ * the button, as a native menu does.
  *
  * Like a native menu, the press that closes it does nothing else: the popover lies over the
  * page, and a tap meant to put it away shouldn't open a row hidden under it. Taps on what it never
  * covers (marked data-dismiss-pass: the filters it hangs from, the tabs, the top bar) still go
  * through: 1Y while the calendar is open is 1Y.
  */
-export function useDismiss(open: boolean, close: () => void, ...inside: RefObject<HTMLElement | null>[]): void {
+export function useDismiss(
+  open: boolean,
+  close: () => void,
+  trigger: RefObject<HTMLElement | null>,
+  ...popover: RefObject<HTMLElement | null>[]
+): void {
   useEffect(() => {
     if (!open) return;
+    const inside = [trigger, ...popover];
     const outside = (target: EventTarget | null) => !inside.some((r) => r.current?.contains(target as Node));
     const onDown = (e: PointerEvent) => {
       if (!outside(e.target)) return;
@@ -23,7 +30,9 @@ export function useDismiss(open: boolean, close: () => void, ...inside: RefObjec
       if (outside(e.target)) close();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close();
+      if (e.key !== "Escape") return;
+      if (!outside(document.activeElement)) trigger.current?.focus();
+      close();
     };
     document.addEventListener("pointerdown", onDown, true);
     document.addEventListener("focusin", onFocus);
