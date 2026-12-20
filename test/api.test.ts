@@ -337,6 +337,17 @@ describe("API (sample backend, dev auth bypass)", async () => {
     const dup = await post("/reports/api/categories", { name: "groceries", parentId: null });
     expect(dup.statusCode).toBe(409);
   });
+
+  it("creates top-level categories of a kind; subcategories take their parent's", async () => {
+    const top = await post("/reports/api/categories", { name: "Side gigs", parentId: null, kind: "income" });
+    expect(top.statusCode).toBe(201);
+    expect(top.json()).toMatchObject({ id: "side-gigs", parentId: null, kind: "income" });
+    const sub = await post("/reports/api/categories", { name: "Tutoring", parentId: "side-gigs", kind: "expense" });
+    expect(sub.json()).toMatchObject({ id: "side-gigs.tutoring", parentId: "side-gigs", kind: "income" });
+    const plain = await post("/reports/api/categories", { name: "Hobbies", parentId: null });
+    expect(plain.json()).toMatchObject({ kind: "expense" });
+    expect((await post("/reports/api/categories", { name: "Bad", parentId: null, kind: "loan" })).statusCode).toBe(400);
+  });
 });
 
 describe("NAV_LINKS", () => {

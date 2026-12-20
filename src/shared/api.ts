@@ -9,6 +9,31 @@ export interface CategoryDto {
   sort: number;
 }
 
+/** What deleting a category would touch: it and its subcategories, which go with it. */
+export interface CategoryUsageDto {
+  ids: string[];
+  /** Transactions in them now. */
+  txns: number;
+  /** Active rules that set one of them. */
+  rules: number;
+}
+
+export interface RenameCategoryResponse {
+  category: CategoryDto;
+  /** Transactions categorized here being written to the backend under the new name. */
+  rewriting: number;
+}
+
+export interface DeleteCategoryResponse {
+  /** The categories deleted: the one asked for, and its subcategories. */
+  removed: string[];
+  /** Where their transactions, their rules and what comes later go; null for uncategorized. */
+  replacementId: string | null;
+  moved: number;
+  rulesUpdated: number;
+  rulesDeleted: number;
+}
+
 export interface TxnDto {
   id: number;
   date: string;

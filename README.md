@@ -46,7 +46,19 @@ Plaid's website and place for the merchant (the street and the city, "Broadway, 
 the map), the ledger's notes and tags, and a switch to hide it as a gift. The merchant's name
 and the category pill are the edit buttons: the name turns into a text field in place, with
 the keyboard up and the merchants it looks like below; the pill opens the category's page, its
-suggestions first and every category after, narrowed as you type in its search. Once something changed, "Apply to" offers
+suggestions first and every category after, narrowed as you type in its search. A search that names no
+category offers to add it, under the top-level categories it found ("Pet" in Shopping) or
+anywhere else, as a subcategory or a top-level category of its own (spending, income or
+transfer); "New category or subcategory" at the foot of the list does the same. The new
+category is picked at once, here and in a rule's sheet alike. Its Edit renames or deletes a category instead
+of picking it. A rename keeps the category's id, so its rules and transactions stay with it;
+what a person or a rule filed there is written to the ledger again under the new name, and the
+old name keeps mapping to it (the ledger, or its own rules, may still use it), so it never comes
+back as a new category. Deleting one (a top-level one takes its subcategories with it) asks
+where what is in it goes: another category, or nowhere (uncategorized). Its transactions move
+there, its rules set that one instead (one that only set it, with nowhere to go, is deleted), and
+from then on what Plaid or the ledger would have put in it goes there too. Every transaction
+moved is in the decision log (`category_delete`). Once something changed, "Apply to" offers
 this one, every one from the merchant, or every one with the same statement (a rule, with how
 many past ones it would change), and the save button says what it does. "Filter to merchant"
 narrows the chart and the list to that merchant, in place (a search for it), and "Look up" searches the web for it

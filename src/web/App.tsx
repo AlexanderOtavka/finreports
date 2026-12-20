@@ -4,11 +4,11 @@ import { findReport, REPORTS } from "../reports/index.js";
 import { inScope, projection, runReport, selection, toReportTxn } from "../reports/run.js";
 import type { ReportTxn } from "../reports/types.js";
 import type { RangePreset } from "../reports/types.js";
-import type { AccountDto, RecategorizeRequest, TxnDto, UiContext } from "../shared/api.js";
+import type { AccountDto, CategoryDto, RecategorizeRequest, TxnDto, UiContext } from "../shared/api.js";
 import { withGift } from "../shared/gift.js";
 import { merchantKey } from "../shared/merchant.js";
 import { ruleDefinitionSchema, type RuleDefinition } from "../shared/rules.js";
-import { api, ApiError, isOffline, login, type ReportQuery } from "./api.js";
+import { api, ApiError, isOffline, login, type NewCategory, type ReportQuery } from "./api.js";
 import { CategoryTree } from "./categories.js";
 import { AccountFilter } from "./components/AccountFilter.js";
 import { Chart } from "./components/Chart.js";
@@ -18,6 +18,7 @@ import { Hl, SearchIcon } from "./components/search-parts.js";
 import { RulesBuilder } from "./components/RulesBuilder.js";
 import { RecurringCard, RecurringFlow, type CheckAnswer, type RecurringStart } from "./components/Recurring.js";
 import { TabIcon } from "./components/TabIcon.js";
+import { CategoryActions, type CategoryActionsValue } from "./components/sheet-parts.js";
 import {
   chargesOf,
   checkIns,
@@ -212,11 +213,26 @@ export function App() {
 
   // --- Data: the copy kept on this device at once, then the server's ----------------------
 
+  /**
+   * Categories made, renamed (the category) or deleted (null) here: kept through a refresh that
+   * set off before the server had them.
+   */
+  const categoryEdits = useRef<Map<string, CategoryDto | null>>(new Map());
+  const withEdits = (tree: CategoryTree): CategoryTree => {
+    const gone = new Set<string>();
+    for (const [id, c] of categoryEdits.current) {
+      if (c) tree = tree.with(c);
+      else gone.add(id);
+    }
+    return gone.size > 0 ? tree.without(gone) : tree;
+  };
   const show = useCallback((snap: Snapshot) => {
     setCategoryOrder(snap.categoryOrder);
     setAccounts(snap.accounts);
     setSession(snap.session);
-    setCategories(new CategoryTree(snap.categories));
+    setCategories(withEdits(new CategoryTree(snap.categories)));
+    // withEdits reads a ref only.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   /** Resolves once the kept copy is on screen, or known not to exist. */
@@ -653,6 +669,49 @@ export function App() {
 
   const closeSheet = useCallback(() => setOpenTxn(null), []);
 
+  // --- Categories, from any category page: made, renamed, deleted. On the server first. ------
+
+  const categoryActions = useMemo<CategoryActionsValue>(
+    () => ({
+      async create(input: NewCategory) {
+        const created = await api.createCategory(input);
+        categoryEdits.current.set(created.id, created);
+        setCategories((tree) => (tree ? tree.with(created) : tree));
+        return created;
+      },
+      async rename(id: string, name: string) {
+        const { category } = await api.renameCategory(id, name);
+        categoryEdits.current.set(id, category);
+        setCategories((tree) => (tree ? tree.with(category) : tree));
+        setToast({ id: Date.now(), text: `Renamed to ${category.name}` });
+        return category;
+      },
+      usage: (id: string, signal?: AbortSignal) => api.categoryUsage(id, signal),
+      async remove(id: string, replacementId: string | null) {
+        const name = categories?.name(id) ?? id;
+        const res = await api.deleteCategory(id, replacementId, { ...uiContext, surface: "category-page" });
+        const gone = new Set(res.removed);
+        for (const c of gone) categoryEdits.current.set(c, null);
+        // What the server moved, on screen at once; its own answer follows.
+        const moved = (txns: TxnDto[] | null) =>
+          txns?.map((t) =>
+            t.categoryId && gone.has(t.categoryId)
+              ? { ...t, categoryId: res.replacementId, provenance: res.replacementId ? t.provenance : null }
+              : t,
+          ) ?? null;
+        change({ label: `Delete ${name}`, apply: (s) => ({ ...s, txns: moved(s.txns) }), send: async () => undefined });
+        setOpenTxn((t) => (t ? (moved([t])?.[0] ?? t) : t));
+        setCategories((tree) => (tree ? tree.without(gone) : tree));
+        setToast({
+          id: Date.now(),
+          text: `Deleted ${name}${res.moved > 0 ? ` · ${res.moved.toLocaleString("en-US")} moved to ${res.replacementId ? (categories?.name(res.replacementId) ?? "") : "Uncategorized"}` : ""}`,
+        });
+        return res;
+      },
+    }),
+    [categories, change, uiContext],
+  );
+
   // From the rules tab: make a rule, change one, delete one.
   const createRule = useCallback(
     (definition: RuleDefinition, past: boolean, uiContext: UiContext): number => {
@@ -810,6 +869,7 @@ export function App() {
   const scope = `${data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} · ${formatRange(view.from, view.to)}`;
 
   return (
+    <CategoryActions.Provider value={categoryActions}>
     <main className="app">
       {session?.devBypass && (
         <div className="dev-ribbon" data-testid="dev-ribbon">
@@ -1212,5 +1272,6 @@ export function App() {
         </div>
       )}
     </main>
+    </CategoryActions.Provider>
   );
 }
