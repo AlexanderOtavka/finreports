@@ -234,12 +234,18 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
       const label = page.getByTestId("range-label");
       return { from: await label.getAttribute("data-from"), to: await label.getAttribute("data-to") };
     };
+    // A menu, open and done growing in: a tap mid-animation misses, and Playwright scrolls to retry.
+    const menuOpen = async (testId) => {
+      const menu = page.getByTestId(testId);
+      await menu.waitFor();
+      await menu.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)));
+    };
     // A range: on the bar where there is room, else under the calendar.
     const pickRange = async (preset) => {
       const chip = page.getByTestId(`range-${preset}`);
       if (!(await chip.isVisible())) {
         await page.getByTestId("range-more").click();
-        await page.getByTestId("range-menu").waitFor();
+        await menuOpen("range-menu");
       }
       await chip.click();
     };
@@ -247,7 +253,7 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     // calendar is the custom dates.
     const customDates = async () => {
       await page.getByTestId("range-more").click();
-      await page.getByTestId("range-menu").waitFor();
+      await menuOpen("range-menu");
       if (await page.getByTestId("range-custom").count()) await page.getByTestId("range-custom").click();
       await page.locator(".custom-range").waitFor();
     };
@@ -739,8 +745,12 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     assert(oneLine, `the range, the accounts and the search on one line at ${options.viewport.width}px (${JSON.stringify({ rangeBox, toggleBox, searchBox })})`);
     const controlsRight = await page.getByTestId("controls").evaluate((el) => el.getBoundingClientRect().right);
     assert(Math.abs(controlsRight - 12 - (searchBox.x + searchBox.width)) <= 1, `the search at the right edge (${searchBox.x + searchBox.width} of ${controlsRight})`);
+    // The list opens over the page, which stays where it was.
+    const chartTop = async () => (await page.locator(".chart-card").boundingBox()).y;
+    const chartBefore = await chartTop();
     await page.getByTestId("accounts-toggle").click();
-    await page.getByTestId("accounts").waitFor();
+    await menuOpen("accounts");
+    assert(Math.abs((await chartTop()) - chartBefore) < 0.5, "the accounts' list lies over the page instead of pushing it down");
     await page.getByRole("button", { name: "Only Jordan Rewards Visa ••3308" }).click();
     assert(accountsParam() === "jordan", `only one account in the URL (${page.url()})`);
     assert((await page.getByTestId("accounts-toggle").getAttribute("aria-label")).includes("Jordan Rewards Visa"), "the filter names the account");
@@ -748,6 +758,12 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.locator('[data-testid=account-checkbox][data-account="sam"]').check();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("accounts") === "jordan,sam");
     await shot("accounts");
+    // A tap on the page under it puts the list away, and only that: the row stays shut.
+    const pathBefore = urlParams().p;
+    await page.getByTestId("ranked-row").first().click();
+    await page.getByTestId("accounts").waitFor({ state: "detached" });
+    assert(urlParams().p === pathBefore, "the tap that closes the list does nothing else");
+    await page.evaluate(() => window.scrollTo(0, 0));
     await page.getByTestId("report-monthly-trend").click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("r") === "monthly-trend");
     await page.getByTestId("ranked-row").first().waitFor();

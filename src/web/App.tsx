@@ -864,7 +864,7 @@ export function App() {
       )}
       {/* The navbar scrolls away; this keeps the status bar's strip (an installed app's) opaque. */}
       <div className="safe-top" aria-hidden="true" data-testid="safe-top" />
-      <header className="topbar">
+      <header className="topbar" data-dismiss-pass>
         <div className="navbar">
           <h1 className="brand">
             <a href={view.accounts || view.q?.trim() ? `/reports/?${new URLSearchParams({ ...(view.accounts ? { accounts: view.accounts.map(encodeURIComponent).join(",") } : {}), ...(view.q?.trim() ? { q: view.q } : {}) })}` : "/reports/"}>
@@ -920,7 +920,7 @@ export function App() {
           )}
         </div>
       </header>
-      <nav className="tabs" aria-label="Reports" ref={tabsRef}>
+      <nav className="tabs" aria-label="Reports" ref={tabsRef} data-dismiss-pass>
           {REPORTS.map((r) => (
             <button
               key={r.id}
@@ -1007,45 +1007,9 @@ export function App() {
             </button>
           )
         }
-      >
-      <div className="range-bar" role="group" aria-label="Date range">
-        {pinned.map((p) => (
-          <button
-            key={p}
-            type="button"
-            className={`chip${view.range === p ? " selected" : ""}`}
-            onClick={() => navigate({ ...view, ...presetView(p), path: [] }, false)}
-            data-testid={`range-${p}`}
-            title={RANGE_TITLES[p]}
-            aria-label={RANGE_TITLES[p]}
-          >
-            <span className="chip-text">{RANGE_LABELS[p]}</span>
-          </button>
-        ))}
-        <button
-          type="button"
-          ref={rangeMoreRef}
-          className={`chip range-more${view.range && pinned.includes(view.range) ? "" : " selected"}`}
-          onClick={() => {
-            // With no other ranges to list, the calendar goes straight to custom dates.
-            if (!rangeMenuOpen && !others.length && view.range) navigate({ ...view, range: null }, false);
-            setRangeMenuOpen((o) => !o);
-          }}
-          aria-expanded={rangeMenuOpen}
-          aria-label={
-            others.length === 0 ? "Custom dates" : view.range && !pinned.includes(view.range) ? `Other ranges: ${RANGE_TITLES[view.range]}` : view.range ? "Other ranges" : "Other ranges: custom dates"
-          }
-          title={others.length ? "Other ranges" : "Custom dates"}
-          data-testid="range-more"
-        >
-          <CalendarIcon />
-          {view.range && !pinned.includes(view.range) && <span className="chip-text">{RANGE_LABELS[view.range]}</span>}
-          <CaretIcon />
-        </button>
-      </div>
-      </AccountFilter>
-      {rangeMenuOpen && (
-        <div ref={rangeMenuRef} className="range-menu" data-testid="range-menu">
+        popover={
+          rangeMenuOpen && (
+        <div ref={rangeMenuRef} className="popover range-menu" data-testid="range-menu">
           {others.length > 0 && (
           <ul role="group" aria-label="Other ranges">
             {others.map((p) => (
@@ -1104,7 +1068,45 @@ export function App() {
             </div>
           )}
         </div>
-      )}
+      )
+        }
+      >
+      <div className="range-bar" role="group" aria-label="Date range">
+        {pinned.map((p) => (
+          <button
+            key={p}
+            type="button"
+            className={`chip${view.range === p ? " selected" : ""}`}
+            onClick={() => navigate({ ...view, ...presetView(p), path: [] }, false)}
+            data-testid={`range-${p}`}
+            title={RANGE_TITLES[p]}
+            aria-label={RANGE_TITLES[p]}
+          >
+            <span className="chip-text">{RANGE_LABELS[p]}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          ref={rangeMoreRef}
+          className={`chip range-more${view.range && pinned.includes(view.range) ? "" : " selected"}`}
+          onClick={() => {
+            // With no other ranges to list, the calendar goes straight to custom dates.
+            if (!rangeMenuOpen && !others.length && view.range) navigate({ ...view, range: null }, false);
+            setRangeMenuOpen((o) => !o);
+          }}
+          aria-expanded={rangeMenuOpen}
+          aria-label={
+            others.length === 0 ? "Custom dates" : view.range && !pinned.includes(view.range) ? `Other ranges: ${RANGE_TITLES[view.range]}` : view.range ? "Other ranges" : "Other ranges: custom dates"
+          }
+          title={others.length ? "Other ranges" : "Custom dates"}
+          data-testid="range-more"
+        >
+          <CalendarIcon />
+          {view.range && !pinned.includes(view.range) && <span className="chip-text">{RANGE_LABELS[view.range]}</span>}
+          <CaretIcon />
+        </button>
+      </div>
+      </AccountFilter>
 
       {view.q !== null && (
         <SearchStatus applied={filterQuery} searching={filtering} matched={listTxns.length} total={selected} scope={data?.breadcrumbs.at(-1)?.label ?? report.rootLabel} />

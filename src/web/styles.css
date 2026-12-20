@@ -657,6 +657,7 @@ a {
   align-items: center;
   gap: 0.5rem;
   padding: 0.75rem 0.75rem 0;
+  position: relative;
 }
 /* A segmented control, like the transaction sheet's "Apply to": a tray, the choice raised. */
 .range-bar {
@@ -768,29 +769,50 @@ a {
     padding: 0 0.45rem 0 0.55rem;
   }
 }
-/* The calendar's menu, under the filters like the accounts' list. */
-.range-menu,
-.account-list {
-  max-width: 24rem;
-  margin: 0.5rem 0.75rem 0;
+/* The calendar's menu and the accounts' list: over the page under the filters, like any
+   menu, each under its button: the range's on the left, the accounts' on the right. The full
+   width on a phone. Too tall for the screen, they scroll. */
+.popover {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 0.75rem;
+  z-index: 1;
+  box-sizing: border-box;
+  width: min(24rem, 100% - 1.5rem);
+  max-height: calc(100dvh - var(--sticky-top) - var(--controls-h) - var(--bottom-clear) - 0.5rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
   padding: 0.25rem;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
-  animation: rise 0.15s ease-out;
+  transform-origin: top left;
+  animation: pop 0.16s cubic-bezier(0.16, 1, 0.3, 1);
 }
-/* The full width on a phone; wider, each under its button: the range on the left, the
-   accounts on the right. */
+.account-list {
+  left: auto;
+  right: 0.75rem;
+  transform-origin: top right;
+}
 @media (max-width: 599px) {
-  .range-menu,
-  .account-list {
-    max-width: none;
+  .popover {
+    width: auto;
+    right: 0.75rem;
+    transform-origin: top center;
   }
 }
-@media (min-width: 600px) {
-  .account-list {
-    margin-left: auto;
+/* Linear's: from a touch smaller and a touch higher, fading in. */
+@keyframes pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.97);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .popover {
+    animation: fade 0.1s ease-out;
   }
 }
 .range-menu ul {
@@ -1151,6 +1173,10 @@ a {
   z-index: var(--z-sticky-head);
   background: var(--bg);
   padding-bottom: 0.25rem;
+}
+/* An open menu lies over the transactions' header, which sticks at the same level. */
+.controls:has(.popover) {
+  z-index: var(--z-topbar);
 }
 /* The Search button opens into the box, in its place, taking the rest of the line. */
 .search-box {

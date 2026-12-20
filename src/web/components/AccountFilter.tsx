@@ -11,22 +11,25 @@ interface Props {
   children: ReactNode;
   /** After the button, on the same line: the filter's. */
   after?: ReactNode;
+  /** Another popover over the content under the filters (the range menu). */
+  popover?: ReactNode;
 }
 
 /**
  * Which accounts the reports count: all by default, or any non-empty subset. Picking every
  * account again goes back to "all" (null), so a new account shows up without asking.
  */
-export function AccountFilter({ accounts, selected, onChange, children, after }: Props) {
+export function AccountFilter({ accounts, selected, onChange, children, after, popover }: Props) {
   const [open, setOpen] = useState(false);
   const toggleRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   useDismiss(open, useCallback(() => setOpen(false), []), toggleRef, listRef);
   if (accounts.length < 2)
     return (
-      <div className="filters">
+      <div className="filters" data-dismiss-pass>
         {children}
         {after}
+        {popover}
       </div>
     );
 
@@ -48,7 +51,7 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
 
   return (
     <>
-      <div className="filters">
+      <div className="filters" data-dismiss-pass>
         {children}
         <button
           type="button"
@@ -73,9 +76,9 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
           </svg>
         </button>
         {after}
-      </div>
+        {popover}
       {open && (
-        <ul ref={listRef} className="account-list" role="group" aria-label="Accounts" data-testid="accounts">
+        <ul ref={listRef} className="popover account-list" role="group" aria-label="Accounts" data-testid="accounts">
           <li>
             <label>
               <input type="checkbox" checked={selected === null} disabled={selected === null} onChange={() => onChange(null)} />
@@ -103,6 +106,7 @@ export function AccountFilter({ accounts, selected, onChange, children, after }:
           ))}
         </ul>
       )}
+      </div>
     </>
   );
 }

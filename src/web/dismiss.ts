@@ -1,26 +1,55 @@
 import { useEffect, type RefObject } from "react";
 
 /**
- * Closes a popover (the range menu, the accounts' list) on a tap outside it or Escape. The
- * refs are what counts as inside: the popover and the button that opens it, so the button's
- * own tap still toggles it.
+ * Closes a popover (the range menu, the accounts' list) on a press outside it, focus moving out
+ * of it, or Escape. The refs are what counts as inside: the popover and the button that opens
+ * it, so the button's own tap still toggles it.
+ *
+ * Like a native menu, the press that closes it does nothing else: the popover lies over the
+ * page, and a tap meant to put it away shouldn't open a row hidden under it. Taps on what it never
+ * covers (marked data-dismiss-pass: the filters it hangs from, the tabs, the top bar) still go
+ * through: 1Y while the calendar is open is 1Y.
  */
 export function useDismiss(open: boolean, close: () => void, ...inside: RefObject<HTMLElement | null>[]): void {
   useEffect(() => {
     if (!open) return;
-    const onClick = (e: MouseEvent) => {
-      if (!inside.some((r) => r.current?.contains(e.target as Node))) close();
+    const outside = (target: EventTarget | null) => !inside.some((r) => r.current?.contains(target as Node));
+    const onDown = (e: PointerEvent) => {
+      if (!outside(e.target)) return;
+      if (!(e.target instanceof Element && e.target.closest("[data-dismiss-pass]"))) swallowNextClick();
+      close();
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (outside(e.target)) close();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") close();
     };
-    // On the click, not the press: closing moves what is below, which would lose the tap.
-    document.addEventListener("click", onClick);
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("focusin", onFocus);
     document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("click", onClick);
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("focusin", onFocus);
       document.removeEventListener("keydown", onKey);
     };
     // The refs are stable; what they hold is read at the tap.
   }, [open, close]);
+}
+
+/** Eats the click that ends this press, if there is one: a press that turns into a scroll has none. */
+function swallowNextClick(): void {
+  const swallow = (e: MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  const done = () => {
+    // The click comes after the release, in the same turn.
+    setTimeout(() => document.removeEventListener("click", swallow, true), 0);
+    document.removeEventListener("pointerup", done, true);
+    document.removeEventListener("pointercancel", done, true);
+  };
+  document.addEventListener("click", swallow, true);
+  document.addEventListener("pointerup", done, true);
+  document.addEventListener("pointercancel", done, true);
 }
