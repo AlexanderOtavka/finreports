@@ -3060,6 +3060,104 @@ h2.ts-title-merchant {
 .ts-check {
   color: var(--accent);
 }
+/* Adding a category: rows with a plus where the dot is, and the form. */
+.ts-add-row {
+  color: var(--link);
+}
+.ts-add-row:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.ts-add-row .ts-list-name {
+  font-weight: 600;
+}
+.ts-add-icon {
+  flex: none;
+  /* As wide as a category's dot, the plus centered where the dot would be. */
+  width: 0.6rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ts-add-list {
+  margin-top: 0.6rem;
+}
+.ts-dot.ts-dot-none {
+  background: none;
+  border: 1.5px dashed var(--text-3);
+}
+.ts-page.ts-new-category {
+  padding-bottom: 0;
+}
+.ts-new-category .ts-segmented {
+  margin-bottom: 0.2rem;
+}
+/* Kept in reach at the foot of the sheet while the parents scroll past. */
+.ts-new-category-actions {
+  position: sticky;
+  /* To the foot of the sheet, over the body's own bottom padding. */
+  bottom: -1rem;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem 1rem;
+  margin: 1rem -1rem -1rem;
+  padding: 0.7rem 1rem 0.9rem;
+  border-top: 1px solid var(--border-soft);
+  background: var(--surface);
+}
+.ts-new-category-actions .ts-primary {
+  flex: 1;
+  min-width: 0;
+}
+.ts-new-category-cancel {
+  flex: none;
+  min-height: 2.9rem;
+}
+.ts-new-category-error {
+  margin: 0.5rem 0 0;
+  font-size: 0.86rem;
+}
+.ts-new-category-actions .ts-new-category-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+/* The "All categories" label, and Edit at its end. */
+.ts-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+}
+.ts-label-action {
+  font-size: 0.9rem;
+  /* A taller target than the label, on its baseline. */
+  padding: 0.5rem 0 0.35rem;
+  margin-bottom: -0.2rem;
+}
+.ts-edit-icon {
+  color: var(--text-3);
+}
+.ts-delete-summary {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.ts-delete-hint {
+  margin-bottom: 0.2rem;
+}
+.ts-new-category .ts-actions {
+  margin-top: 1.2rem;
+}
+/* Deep enough a red for white text (5.5:1), in either theme. */
+.btn-primary.ts-destructive {
+  background: #b8382b;
+  border-color: #9e2f24;
+  color: #fff;
+}
+.btn-primary.ts-destructive:hover:not(:disabled) {
+  background: #9e2f24;
+}
 .ts-page .browse-all {
   display: flex;
   align-items: center;

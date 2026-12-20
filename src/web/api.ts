@@ -2,7 +2,10 @@ import type {
   AccountDto,
   BuilderDto,
   CategoryDto,
+  CategoryUsageDto,
+  DeleteCategoryResponse,
   RecategorizeRequest,
+  RenameCategoryResponse,
   RecategorizeResponse,
   RuleDto,
   RulePreviewCounts,
@@ -13,6 +16,7 @@ import type {
   UiContext,
 } from "../shared/api.js";
 import type { RuleDefinition } from "../shared/rules.js";
+import type { CategoryKind } from "../shared/taxonomy.js";
 import type { Snapshot } from "./store.js";
 
 const BASE = "/reports/api";
@@ -111,6 +115,12 @@ async function request<T>(method: string, path: string, { body, signal, renew = 
   return (await res.json()) as T;
 }
 
+export interface NewCategory {
+  name: string;
+  parentId: string | null;
+  kind?: CategoryKind;
+}
+
 export interface ReportQuery {
   reportId: string;
   from: string;
@@ -156,6 +166,17 @@ export const api = {
   ruleTransactions: (id: number, signal?: AbortSignal) => request<TxnDto[]>("GET", `/rules/${id}/transactions`, { signal }),
   /** Transactions missing a merchant or a category, grouped, with the merchants to copy from. */
   rulesBuilder: (signal?: AbortSignal) => request<BuilderDto>("GET", "/rules-builder", { signal }),
+  /** A new category: top-level (with its kind), or a subcategory of a top-level one. */
+  createCategory: (body: NewCategory) => request<CategoryDto>("POST", "/categories", { body }),
+  /** A new name for a category; its rules and transactions follow. */
+  renameCategory: (id: string, name: string) =>
+    request<RenameCategoryResponse>("PATCH", `/categories/${encodeURIComponent(id)}`, { body: { name } }),
+  /** What deleting a category would move. */
+  categoryUsage: (id: string, signal?: AbortSignal) =>
+    request<CategoryUsageDto>("GET", `/categories/${encodeURIComponent(id)}/usage`, { signal }),
+  /** Deletes a category (and its subcategories), sending what is in it to `replacementId`. */
+  deleteCategory: (id: string, replacementId: string | null, uiContext?: UiContext) =>
+    request<DeleteCategoryResponse>("POST", `/categories/${encodeURIComponent(id)}/delete`, { body: { replacementId, uiContext } }),
   recategorize: (txnId: number, body: RecategorizeRequest) =>
     request<RecategorizeResponse>("POST", `/transactions/${txnId}/category`, { body }),
   /** Ends the session on the server; a 401 means it already had. */
