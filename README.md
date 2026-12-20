@@ -71,8 +71,9 @@ loading a URL without it shows all accounts again.
 
 A slim top bar (the name, links to other apps, log out) is the top of the page and scrolls away
 with it; the tabs and the filters stay at the top of the screen. The filters are one line, on a
-phone too: the range as a segmented control of the last 30 days and the last year, with a
-calendar menu for the report's other ranges and custom dates, then the accounts and the search
+phone too: the range as a segmented control (on a phone, the last 30 days and the last year,
+with a calendar menu for the report's other ranges and custom dates; wider, every range, and
+the calendar for custom dates), then the accounts and the search
 at the right edge, which are icons on a phone and open into the account list and the search box. The tabs (Categories, Monthly, Rules) are an icon over a short name. On a phone they sit
 under the top bar in the browser, where Safari's address bar already floats at the bottom,
 and float at the bottom of the screen in frosted glass once the app is added to the Home
