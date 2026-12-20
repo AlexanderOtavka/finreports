@@ -1,7 +1,7 @@
 import type { RecategorizeRequest, RecategorizeResponse, SuggestionsDto } from "../shared/api.js";
 import { merchantKey } from "../shared/merchant.js";
 import { merchantRule } from "../shared/rules.js";
-import { CategoryIndex, lockCategories } from "./categories.js";
+import { CategoryIndex } from "./categories.js";
 import { inTransaction, type Db, type Queryable } from "./db.js";
 import { appendDecision } from "./decisions.js";
 import { HttpError } from "./errors.js";
@@ -14,8 +14,9 @@ import { snapshot, toDto, type TxnRow } from "./txns.js";
  * again), its merchant (`manual` too), or both; marks it as a gift or takes the mark off
  * (`manual`: the gift rules leave it alone from then on); and, optionally, saves a rule for the
  * transactions like it at the same time. The decision is logged with a snapshot. All of it in
- * one database transaction; the write-through to the backend follows (see
- * SyncService.pushDirty).
+ * one database transaction. The category is not written here: the logged pick is the decision,
+ * and the projection, materialized on commit, gives the transaction its category. The
+ * write-through to the backend follows (see SyncService.pushDirty).
  */
 export async function recategorize(
   db: Db,
@@ -23,8 +24,7 @@ export async function recategorize(
   req: RecategorizeRequest,
   actor: string,
 ): Promise<RecategorizeResponse> {
-  return inTransaction(db, async (client) => {
-    await lockCategories(client, "shared");
+  const ruleResult = await inTransaction(db, async (client) => {
     const categories = await CategoryIndex.load(client);
     if (req.categoryId !== undefined && !categories.has(req.categoryId)) throw new HttpError(400, "unknown category");
     const found = await client.query<TxnRow>("SELECT * FROM txn WHERE id = $1 AND deleted_at IS NULL FOR UPDATE", [txnId]);
@@ -51,18 +51,11 @@ export async function recategorize(
       }
     }
 
-    if (req.categoryId !== undefined) {
-      await client.query(
-        `UPDATE txn SET category_id = $2, category_provenance = 'manual', category_set_at = now(),
-           backend_dirty = ($3::text IS DISTINCT FROM backend_category), needs_rules = false
-         WHERE id = $1`,
-        [txnId, req.categoryId, categories.nameFor(req.categoryId)],
-      );
-    }
     if (merchant !== undefined) {
-      // With no category chosen, the category rules get a look at the new merchant.
+      // A new rule input: with no category chosen, the category rules get a look at it.
       await client.query(
-        `UPDATE txn SET merchant = $2, merchant_key = $3, merchant_provenance = 'manual', needs_rules = needs_rules OR $4
+        `UPDATE txn SET merchant = $2, merchant_key = $3, merchant_provenance = 'manual', needs_rules = needs_rules OR $4,
+           rules_input_at = now(), input_xid = pg_current_xact_id()
          WHERE id = $1`,
         [txnId, merchant, merchantKey(merchant, before.description), req.categoryId === undefined],
       );
@@ -96,9 +89,10 @@ export async function recategorize(
       response.rule = { id: saved.id, version: saved.version, backfilled: saved.backfilled };
     }
     if (merchant !== undefined && req.categoryId === undefined) await applyRulesToPending(client, categories);
-    const after = await client.query<TxnRow>("SELECT * FROM txn WHERE id = $1", [txnId]);
-    return { txn: toDto(after.rows[0]!), ...response };
+    return response;
   });
+  const after = await db.query<TxnRow>("SELECT * FROM txn WHERE id = $1", [txnId]);
+  return { txn: toDto(after.rows[0]!), ...ruleResult };
 }
 
 /**

@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { appRoot, migrate } from "../src/server/db.js";
 import { appendDecision } from "../src/server/decisions.js";
+import { materialize } from "../src/server/projection/materialize.js";
 import { taxonomySeed } from "../src/shared/taxonomy.js";
 import { freshDb } from "./helpers.js";
 
@@ -83,7 +84,7 @@ describe("migrations", async () => {
     });
 
     it("still has the row", async () => {
-      const res = await db.query("SELECT actor FROM decision_event");
+      const res = await db.query("SELECT actor FROM decision_event WHERE actor NOT LIKE 'system:%'");
       expect(res.rows).toEqual([{ actor: "test" }]);
     });
   });
@@ -115,7 +116,14 @@ describe("migrating flags to their sources", async () => {
   const all = readdirSync(join(appRoot(), "migrations")).filter((f) => f.endsWith(".sql")).sort();
   const copy = (files: string[]) => files.forEach((f) => copyFileSync(join(appRoot(), "migrations", f), join(dir, f)));
   copy(all.filter((f) => f < "008"));
-  const db = await freshDb({ migrations: dir });
+  // Seeded as it was then: straight into `category` (seeding logs the taxonomy since 014).
+  const db = await freshDb({ migrations: dir, seed: false });
+  for (const c of taxonomySeed()) {
+    await db.query(
+      "INSERT INTO category (id, parent_id, name, kind, plaid_primary, plaid_detailed, sort) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+      [c.id, c.parentId, c.name, c.kind, c.plaidPrimary, c.plaidDetailed, c.sort],
+    );
+  }
 
   const insert = (id: string, gift: boolean, provenance: string) =>
     db.query(
@@ -125,7 +133,8 @@ describe("migrating flags to their sources", async () => {
     );
 
   it("gives every gift a source, keeping what is marked marked", async () => {
-    await appendDecision(db, { actor: "test", action: "gift", txnSnapshot: { gift: true, giftProvenance: "manual" } });
+    // As the code of then logged it (appendDecision writes today's columns).
+    await db.query(`INSERT INTO decision_event (actor, action, txn_snapshot) VALUES ('test', 'gift', '{"gift": true, "giftProvenance": "manual"}')`);
     await insert("none", false, "none");
     await insert("manual", true, "manual");
     await insert("manual-off", false, "manual");
@@ -140,6 +149,21 @@ describe("migrating flags to their sources", async () => {
        ('t', 'cat-unmapped', '2026-01-01', -1, 'withdrawal', 'k', 'd', NULL, 'plaid'),
        ('t', 'cat-plaid', '2026-01-01', -1, 'withdrawal', 'k', 'd', 'food-and-drink.coffee', 'plaid')`,
     );
+    // For 014: what each kind of category came from, as the old model kept it.
+    await db.query(
+      `UPDATE txn SET plaid_primary = 'FOOD_AND_DRINK', plaid_detailed = 'COFFEE', backend_category = 'Food and drink'
+       WHERE external_id = 'cat-plaid'`,
+    );
+    await db.query(
+      `INSERT INTO txn (backend, external_id, date, amount, type, merchant_key, description, category_id, category_provenance,
+         backend_category, category_set_at) VALUES
+       ('t', 'cat-manual', '2026-01-01', -1, 'withdrawal', 'k', 'd', 'food-and-drink.restaurant', 'manual', 'Restaurants', now()),
+       ('t', 'cat-backend', '2026-01-01', -1, 'withdrawal', 'k', 'd', 'food-and-drink.groceries', 'backend', 'Groceries', now())`,
+    );
+    await db.query(
+      `INSERT INTO decision_event (actor, action, txn_id, new_category_id, new_provenance)
+       SELECT 'test', 'recategorize', id, 'food-and-drink.restaurant', 'manual' FROM txn WHERE external_id = 'cat-manual'`,
+    );
     copy(all.filter((f) => f >= "008"));
     expect(await migrate(db, dir)).toEqual(all.filter((f) => f >= "008"));
 
@@ -153,7 +177,7 @@ describe("migrating flags to their sources", async () => {
       { external_id: "rule-not-gift", gift: false, gift_source: null },
     ]);
     // The log is as it was.
-    const events = await db.query("SELECT schema_version, txn_snapshot FROM decision_event");
+    const events = await db.query("SELECT schema_version, txn_snapshot FROM decision_event WHERE action = 'gift'");
     expect(events.rows).toEqual([{ schema_version: 2, txn_snapshot: { gift: true, giftProvenance: "manual" } }]);
   });
 
@@ -163,6 +187,8 @@ describe("migrating flags to their sources", async () => {
       { external_id: "cat-none", category_provenance: null },
       { external_id: "cat-unmapped", category_provenance: null },
       { external_id: "cat-plaid", category_provenance: "plaid" },
+      { external_id: "cat-manual", category_provenance: "manual" },
+      { external_id: "cat-backend", category_provenance: "backend" },
     ]);
     await expect(db.query("UPDATE txn SET category_provenance = 'none' WHERE external_id = 'cat-plaid'")).rejects.toThrow(
       /txn_category_provenance_check/,
@@ -184,12 +210,22 @@ describe("migrating flags to their sources", async () => {
     expect(dirty.rows).toEqual([{ merchant_dirty: true }]);
   });
 
-  it("only writes a category chosen here, and one that exists", async () => {
-    await expect(db.query("UPDATE txn SET backend_dirty = true, category_id = 'food-and-drink.coffee', category_provenance = 'plaid' WHERE external_id = 'none'")).rejects.toThrow(
-      /txn_backend_dirty_provenance_check/,
-    );
-    await expect(
-      db.query("UPDATE txn SET backend_dirty = true, category_provenance = NULL, category_id = NULL WHERE external_id = 'none'"),
-    ).rejects.toThrow(/txn_backend_dirty_category_check/);
+  it("logs what the old model kept in tables, so the projection gives the same categories back", async () => {
+    const state = async () =>
+      (await db.query("SELECT external_id, category_id, category_provenance FROM txn WHERE external_id LIKE 'cat-%' ORDER BY id")).rows;
+    const before = await state();
+    const categories = Number((await db.query("SELECT count(*) AS n FROM category")).rows[0].n);
+    const logged = await db.query("SELECT action, txn_id IS NOT NULL AS for_txn FROM decision_event WHERE actor = 'system:migration' ORDER BY id");
+    expect(logged.rows).toEqual([
+      { action: "category_snapshot", for_txn: false },
+      { action: "backend_recategorize", for_txn: true },
+    ]);
+
+    const stats = await materialize(db);
+    expect(stats.full).toBe(true);
+    expect(await state()).toEqual(before);
+    expect(Number((await db.query("SELECT count(*) AS n FROM category")).rows[0].n)).toBe(categories);
+    // `backend_dirty` is derived now: the manual one's name is the backend's already.
+    expect((await db.query("SELECT txn_id FROM category_writeback_pending")).rows).toEqual([]);
   });
 });

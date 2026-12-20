@@ -127,7 +127,9 @@ describe("rules builder (sample backend)", async () => {
     const events = (await app.inject({ method: "GET", url: "/reports/api/decision-events.jsonl", headers: { host: "localhost" } })).body
       .trim()
       .split("\n")
-      .map((l) => JSON.parse(l) as Record<string, unknown>);
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      // Not the taxonomy seeding: the decisions made here.
+      .filter((e) => !String(e.actor).startsWith("system:"));
     expect(events[0]).toMatchObject({ action: "rule_create", newMerchant: "Trader Joe's", newCategoryId: "food-and-drink.groceries", schemaVersion: 3 });
     const backfills = events.filter((e) => e.action === "rule_backfill");
     expect(backfills).toHaveLength(tj.size);

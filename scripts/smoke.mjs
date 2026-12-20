@@ -630,7 +630,8 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     // 8. The decision log has the recategorization, the rule, and every backfilled change.
     const res = await page.request.get(`${server.base}/reports/api/decision-events.jsonl`);
     assert(res.ok(), "export responds");
-    const events = (await res.text()).trim().split("\n").map((l) => JSON.parse(l));
+    // Not the taxonomy seeding (the log holds the categories too): the decisions made here.
+    const events = (await res.text()).trim().split("\n").map((l) => JSON.parse(l)).filter((e) => !String(e.actor).startsWith("system:"));
     const actions = events.map((e) => e.action);
     assert(actions[0] === "recategorize" && actions[1] === "rule_create", `event order (${actions.slice(0, 3)})`);
     assert(actions.filter((a) => a === "rule_backfill").length === previewCount, "one rule_backfill per previewed transaction");

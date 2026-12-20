@@ -1,36 +1,37 @@
 import type { CategoryDto } from "../shared/api.js";
 import { detailedCategoryId, primaryCategoryId, taxonomySeed, type CategoryKind } from "../shared/taxonomy.js";
-import type { Queryable } from "./db.js";
+import { inTransaction, type Db, type Queryable } from "./db.js";
+import { appendDecision } from "./decisions.js";
 import { HttpError } from "./errors.js";
 
-/** Inserts the Plaid taxonomy; existing rows (possibly renamed) are left alone. */
-export async function seedCategories(db: Queryable): Promise<number> {
-  let inserted = 0;
-  for (const c of taxonomySeed()) {
-    const res = await db.query(
-      `INSERT INTO category (id, parent_id, name, kind, plaid_primary, plaid_detailed, sort)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT DO NOTHING`,
-      [c.id, c.parentId, c.name, c.kind, c.plaidPrimary, c.plaidDetailed, c.sort],
-    );
-    inserted += res.rowCount ?? 0;
-  }
-  return inserted;
-}
-
 /**
- * Serializes changes to the category tree against everything that maps transactions or rules
- * onto it. Sync, recategorizing and saving a rule take it shared, before loading a
- * CategoryIndex; renaming and deleting a category take it exclusive. Without it, a delete
- * committing while a sync is mid-transaction would leave the sync inserting rows into the
- * category just archived (and they would stay there). Held until the transaction ends, so it
- * must be taken inside one.
+ * Logs the Plaid taxonomy's categories that the log does not have yet (a category made here or
+ * renamed keeps what it was given). The materializer turns them into `category` rows.
  */
-export async function lockCategories(db: Queryable, mode: "shared" | "exclusive"): Promise<void> {
-  await db.query(mode === "shared" ? "SELECT pg_advisory_xact_lock_shared($1)" : "SELECT pg_advisory_xact_lock($1)", [
-    CATEGORY_LOCK,
-  ]);
+export async function seedCategories(db: Db): Promise<number> {
+  return inTransaction(db, async (client) => {
+    const known = new Set(
+      (
+        await client.query<{ id: string }>(
+          `SELECT id FROM category
+           UNION SELECT new_category_id FROM decision_event WHERE action = 'category_create'`,
+        )
+      ).rows.map((r) => r.id),
+    );
+    let logged = 0;
+    for (const c of taxonomySeed()) {
+      if (known.has(c.id)) continue;
+      await appendDecision(client, {
+        actor: "system:seed",
+        action: "category_create",
+        newCategoryId: c.id,
+        payload: { name: c.name, parentId: c.parentId, kind: c.kind, sort: c.sort, plaidPrimary: c.plaidPrimary, plaidDetailed: c.plaidDetailed },
+      });
+      logged += 1;
+    }
+    return logged;
+  });
 }
-const CATEGORY_LOCK = 235236;
 
 interface CategoryRow {
   id: string;
@@ -75,9 +76,9 @@ export class CategoryIndex {
       "SELECT id, name, parent_id, archived, replaced_by FROM category ORDER BY updated_at, id",
     );
     const aliases = await db.query<{ name: string; category_id: string }>("SELECT name, category_id FROM category_alias");
+    // `category_alias` is materialized from the log with every earlier name (of renamed and of
+    // deleted categories), the newest claim on a name winning.
     const former = new Map<string, string>();
-    // The last one deleted under a name wins; a rename's alias over both.
-    for (const r of res.rows) if (r.archived) former.set(r.name.toLowerCase(), r.id);
     for (const a of aliases.rows) former.set(a.name.toLowerCase(), a.category_id);
     return new CategoryIndex(
       new Map(res.rows.filter((r) => !r.archived).map((r) => [r.name.toLowerCase(), r.id])),
@@ -141,113 +142,84 @@ export function slugify(name: string): string {
 }
 
 /**
- * Creates a category. The tree is two levels deep (reports drill top-level → subcategory),
- * so a parent must itself be top-level.
+ * Creates a category: logs it, and returns it once the projection has it. The tree is two
+ * levels deep (reports drill top-level → subcategory), so a parent must itself be top-level.
  */
 export async function createCategory(
-  db: Queryable,
+  db: Db,
   input: { name: string; parentId: string | null; kind?: CategoryKind },
+  actor = "system",
 ): Promise<CategoryDto> {
   const name = input.name.trim();
   if (!name) throw new HttpError(400, "name is required");
-  let kind: CategoryKind = input.kind ?? "expense";
-  let idBase = slugify(name);
-  if (input.parentId) {
-    const parent = await db.query<{ parent_id: string | null; kind: CategoryKind }>(
-      "SELECT parent_id, kind FROM category WHERE id = $1 AND NOT archived",
-      [input.parentId],
-    );
-    const row = parent.rows[0];
-    if (!row) throw new HttpError(400, "unknown parent category");
-    if (row.parent_id) throw new HttpError(400, "categories nest one level deep: pick a top-level parent");
-    kind = row.kind;
-    idBase = `${input.parentId}.${idBase}`;
-  }
-  const existing = await db.query("SELECT 1 FROM category WHERE lower(name) = lower($1) AND NOT archived", [name]);
-  if (existing.rowCount) throw new HttpError(409, "a category with that name exists");
-  // A name a renamed category had is free again; the new category takes it over.
-  await db.query("DELETE FROM category_alias WHERE lower(name) = lower($1)", [name]);
-  let id = idBase;
-  for (let n = 2; (await db.query("SELECT 1 FROM category WHERE id = $1", [id])).rowCount; n += 1) id = `${idBase}-${n}`;
-  const sort = await db.query<{ sort: number }>(
-    "SELECT coalesce(max(sort), 0) + 1 AS sort FROM category WHERE parent_id IS NOT DISTINCT FROM $1 AND NOT archived",
-    [input.parentId],
-  );
-  try {
-    await db.query("INSERT INTO category (id, parent_id, name, kind, sort) VALUES ($1, $2, $3, $4, $5)", [
-      id,
-      input.parentId,
-      name,
-      kind,
-      sort.rows[0]!.sort,
-    ]);
-  } catch (err) {
-    // Two creates of one name at once: the unique index catches the second.
-    if ((err as { code?: string }).code === "23505") throw new HttpError(409, "a category with that name exists");
-    throw err;
-  }
-  return { id, parentId: input.parentId, name, kind, sort: sort.rows[0]!.sort };
+  const id = await inTransaction(db, async (client) => {
+    let kind: CategoryKind = input.kind ?? "expense";
+    let idBase = slugify(name);
+    if (input.parentId) {
+      const parent = await client.query<{ parent_id: string | null; kind: CategoryKind }>(
+        "SELECT parent_id, kind FROM category WHERE id = $1 AND NOT archived",
+        [input.parentId],
+      );
+      const row = parent.rows[0];
+      if (!row) throw new HttpError(400, "unknown parent category");
+      if (row.parent_id) throw new HttpError(400, "categories nest one level deep: pick a top-level parent");
+      kind = row.kind;
+      idBase = `${input.parentId}.${idBase}`;
+    }
+    const existing = await client.query("SELECT 1 FROM category WHERE lower(name) = lower($1) AND NOT archived", [name]);
+    if (existing.rowCount) throw new HttpError(409, "a category with that name exists");
+    // Ids are never reused, including ones logged and not yet materialized.
+    const taken = async (candidate: string) =>
+      (
+        await client.query(
+          "SELECT 1 FROM category WHERE id = $1 UNION ALL SELECT 1 FROM decision_event WHERE action = 'category_create' AND new_category_id = $1",
+          [candidate],
+        )
+      ).rowCount;
+    let id = idBase;
+    for (let n = 2; await taken(id); n += 1) id = `${idBase}-${n}`;
+    await appendDecision(client, { actor, action: "category_create", newCategoryId: id, payload: { name, parentId: input.parentId, kind } });
+    return id;
+  });
+  const made = await db.query<CategoryRow>("SELECT id, parent_id, name, kind, sort FROM category WHERE id = $1 AND NOT archived", [id]);
+  const row = made.rows[0];
+  // Logged, but another create of the name got there first: the fold skipped this one.
+  if (!row || row.name.toLowerCase() !== name.toLowerCase()) throw new HttpError(409, "a category with that name exists");
+  return { id: row.id, parentId: row.parent_id, name: row.name, kind: row.kind, sort: row.sort };
 }
 
 /**
- * Makes sure every category name the backend uses exists in the tree (top-level, as expense).
- * The names of renamed and deleted categories are known already: they map to where those
- * categories' transactions go now, and are never made again.
+ * Renames a category: logs it. Its id stays, so the rules that set it and the transactions in
+ * it follow at once. The old name becomes an alias: the backend still has it on what it
+ * categorized itself (and its own rules may keep writing it), and it keeps mapping here rather
+ * than coming back as a new category. What was categorized here (by a person or a rule) is
+ * written to the backend again under the new name: the reconciler sees the names differ.
+ * Run inside `inTransaction`, which materializes it on commit.
  */
-export async function ensureBackendCategories(db: Queryable, names: Iterable<string>): Promise<number> {
-  let created = 0;
-  for (const raw of new Set(names)) {
-    const name = raw.trim();
-    if (!name) continue;
-    const found = await db.query(
-      "SELECT 1 FROM category WHERE lower(name) = lower($1) UNION ALL SELECT 1 FROM category_alias WHERE lower(name) = lower($1)",
-      [name],
-    );
-    if (found.rowCount) continue;
-    await createCategory(db, { name, parentId: null });
-    created += 1;
-  }
-  return created;
-}
-
-/**
- * Renames a category. Its id stays, so the rules that set it and the transactions in it follow
- * at once. The old name becomes an alias: the backend still has it on what it categorized
- * itself (and its own rules may keep writing it), and it keeps mapping here rather than coming
- * back as a new category. What was categorized here (by a person or a rule) is written to the
- * backend again, under the new name.
- */
-export async function renameCategory(db: Queryable, id: string, rawName: string): Promise<{ category: CategoryDto; rewriting: number }> {
+export async function renameCategory(
+  db: Queryable,
+  id: string,
+  rawName: string,
+  actor = "system",
+): Promise<{ category: CategoryDto; rewriting: number }> {
   const name = rawName.trim();
   if (!name) throw new HttpError(400, "name is required");
-  await lockCategories(db, "exclusive");
-  const found = await db.query<CategoryRow>(
-    "SELECT id, parent_id, name, kind, sort FROM category WHERE id = $1 AND NOT archived FOR UPDATE",
-    [id],
-  );
+  const found = await db.query<CategoryRow>("SELECT id, parent_id, name, kind, sort FROM category WHERE id = $1 AND NOT archived", [id]);
   const row = found.rows[0];
   if (!row) throw new HttpError(404, "no such category");
   const dto = (n: string): CategoryDto => ({ id: row.id, parentId: row.parent_id, name: n, kind: row.kind, sort: row.sort });
   if (name === row.name) return { category: dto(name), rewriting: 0 };
   const taken = await db.query("SELECT 1 FROM category WHERE lower(name) = lower($1) AND NOT archived AND id <> $2", [name, id]);
   if (taken.rowCount) throw new HttpError(409, "a category with that name exists");
-  await db.query("DELETE FROM category_alias WHERE lower(name) = lower($1)", [name]);
-  if (name.toLowerCase() !== row.name.toLowerCase()) {
-    await db.query(
-      `INSERT INTO category_alias (name, category_id) VALUES ($1, $2)
-       ON CONFLICT ((lower(name))) DO UPDATE SET category_id = EXCLUDED.category_id, created_at = now()`,
-      [row.name, id],
-    );
-  }
-  await db.query("UPDATE category SET name = $2, updated_at = now() WHERE id = $1", [id, name]);
-  const dirty = await db.query(
-    `UPDATE txn SET backend_dirty = true
-     WHERE category_id = $1 AND deleted_at IS NULL AND NOT backend_dirty
+  await appendDecision(db, { actor, action: "category_rename", newCategoryId: id, payload: { name, from: row.name } });
+  const rewriting = await db.query<{ n: number }>(
+    `SELECT count(*)::int AS n FROM txn
+     WHERE category_id = $1 AND deleted_at IS NULL
        AND (category_provenance = 'manual' OR category_provenance LIKE 'rule:%')
        AND backend_category IS DISTINCT FROM $2`,
     [id, name],
   );
-  return { category: dto(name), rewriting: dirty.rowCount ?? 0 };
+  return { category: dto(name), rewriting: rewriting.rows[0]!.n };
 }
 
 /** What deleting a category would touch: it and its subcategories. */

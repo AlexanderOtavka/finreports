@@ -7,7 +7,7 @@ import { inTransaction } from "../src/server/db.js";
 import { saveRule } from "../src/server/rules.js";
 import { SyncService } from "../src/server/sync.js";
 import { descriptionKeyRule } from "../src/shared/rules.js";
-import { freshDb, silentLog } from "./helpers.js";
+import { BACKEND_DIRTY, freshDb, silentLog } from "./helpers.js";
 
 const END = "2026-09-30";
 
@@ -43,7 +43,7 @@ describe("sync with the sample backend", async () => {
     expect(write.rows[0]).toEqual({ category_name: "Laundry and dry cleaning" });
 
     await sync.run();
-    const after = await db.query("SELECT category_id, category_provenance, backend_dirty, backend_category FROM txn WHERE id = $1", [row.id]);
+    const after = await db.query(`SELECT category_id, category_provenance, ${BACKEND_DIRTY}, backend_category FROM txn WHERE id = $1`, [row.id]);
     expect(after.rows[0]).toEqual({
       category_id: "personal-care.laundry-and-dry-cleaning",
       category_provenance: "manual",
@@ -190,7 +190,7 @@ describe("merchants filled in by a rule", async () => {
   const csv = (overrides: Partial<BackendTxn> = {}) =>
     txn({ externalId: "c1", pending: false, merchant: null, counterparty: "(no name)", description: "TRADER JOE'S #558", plaid: null, category: null, categoryFromPlaid: false, ...overrides });
   const row = async () =>
-    (await db.query("SELECT merchant, backend_merchant, merchant_provenance, merchant_dirty, category_id, backend_dirty FROM txn WHERE external_id = 'c1'")).rows[0];
+    (await db.query(`SELECT merchant, backend_merchant, merchant_provenance, merchant_dirty, category_id, ${BACKEND_DIRTY} FROM txn WHERE external_id = 'c1'`)).rows[0];
 
   it("writes the merchant and the category through, and keeps them once the backend has them", async () => {
     adapter.next = { txns: [csv()], removed: [], cursor: "m0", completeFrom: null };

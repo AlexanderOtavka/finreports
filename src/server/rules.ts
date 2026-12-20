@@ -9,8 +9,10 @@ import { HttpError } from "./errors.js";
 import { backendSubject, merchantSettable, snapshot, toSubject, type TxnRow } from "./txns.js";
 
 /**
- * The rules engine. Rules are versioned data (`rule` + `rule_version`); the newest active
- * rule that matches a transaction wins. Rules never touch a `manual` category. After a sync
+ * The rules engine. Rules are versioned data (`rule` + `rule_version`, and each version in the
+ * decision log); the newest active rule that matches a transaction wins. Rules never touch a
+ * `manual` category. Which category a rule gives a transaction is decided by the projection
+ * (projection/project.ts); this module applies the merchant and gift rules and logs backfills. After a sync
  * they also leave `backend` categories alone (someone chose those in the backend); an
  * explicit backfill, which a person asks for, does not.
  *
@@ -206,23 +208,6 @@ export async function backfillCandidates(
   return out;
 }
 
-/** Sets a transaction's category from a rule, marking it for write-through. */
-async function setFromRule(
-  db: Queryable,
-  row: TxnRow,
-  rule: { id: number },
-  categoryId: string,
-  categories: CategoryIndex,
-): Promise<void> {
-  const name = categories.nameFor(categoryId);
-  await db.query(
-    `UPDATE txn SET category_id = $2, category_provenance = $3, category_set_at = now(),
-       backend_dirty = ($4::text IS DISTINCT FROM backend_category), needs_rules = false
-     WHERE id = $1`,
-    [row.id, categoryId, `rule:${rule.id}`, name],
-  );
-}
-
 /**
  * Sets a transaction's merchant from a rule, marking it for write-through. Its merchant
  * key follows, so merchant rules ("always categorize Starbucks as …") reach it from now on;
@@ -236,7 +221,8 @@ async function setMerchantFromRule(
   needsRules: boolean,
 ): Promise<TxnRow> {
   const res = await db.query<TxnRow>(
-    `UPDATE txn SET merchant = $2, merchant_key = $3, merchant_provenance = $4, needs_rules = $5
+    `UPDATE txn SET merchant = $2, merchant_key = $3, merchant_provenance = $4, needs_rules = $5,
+       rules_input_at = now(), input_xid = pg_current_xact_id()
      WHERE id = $1 RETURNING *`,
     [row.id, merchant, merchantKey(merchant, row.description), `rule:${rule.id}`, needsRules],
   );
@@ -259,7 +245,7 @@ export async function backfill(
   for (const { row, merchant, categoryId, gift } of candidates) {
     // A new merchant with no category from this rule: the category rules get a look at it.
     if (merchant !== null) await setMerchantFromRule(db, row, rule, merchant, categoryId === null);
-    if (categoryId !== null) await setFromRule(db, row, rule, categoryId, ctx.categories);
+    // The category is not written here: the logged backfill is a decision the projection reads.
     if (gift) await giftFromRule(db, row, rule);
     await appendDecision(db, {
       actor: ctx.actor,
@@ -410,10 +396,12 @@ export async function deleteRule(db: Queryable, ruleId: number, actor: string, u
 }
 
 /**
- * Runs the rules over new and changed transactions (`needs_rules`). Returns how many changed
- * merchant or category.
+ * Runs the merchant and gift rules over new and changed transactions (`needs_rules`). Returns
+ * how many changed merchant or gift. Categories are not set here: they are projected from the
+ * imports, the log and the rules (projection/project.ts), and a merchant set here counts as a
+ * change of the rules' inputs.
  */
-export async function applyRulesToPending(db: Queryable, categories: CategoryIndex): Promise<number> {
+export async function applyRulesToPending(db: Queryable, _categories?: CategoryIndex): Promise<number> {
   const rules = await loadActiveRules(db);
   const pending = await db.query<TxnRow>("SELECT * FROM txn WHERE needs_rules AND deleted_at IS NULL ORDER BY id");
   let changed = 0;
@@ -424,16 +412,11 @@ export async function applyRulesToPending(db: Queryable, categories: CategoryInd
     if (named && merchant !== null && (row.merchant !== merchant || row.merchant_provenance !== `rule:${named.id}`)) {
       current = await setMerchantFromRule(db, row, named, merchant, false);
     }
-    const protectedLabel = current.category_provenance === "manual" || current.category_provenance === "backend";
-    const rule = protectedLabel ? undefined : categoryMatch(rules, current, categories);
-    const target = rule ? ruleActions(rule.definition).categoryId : null;
-    const recategorized = rule && target !== null && (current.category_id !== target || current.category_provenance !== `rule:${rule.id}`);
-    if (recategorized) await setFromRule(db, current, rule, target, categories);
     // A gift already marked stays as it was marked: another rule never takes it over.
     const gift = giftMatch(rules, current);
     const gifted = gift !== undefined;
     if (gifted) await giftFromRule(db, current, gift);
-    if (current !== row || recategorized || gifted) changed += 1;
+    if (current !== row || gifted) changed += 1;
   }
   await db.query("UPDATE txn SET needs_rules = false WHERE needs_rules AND id = ANY($1)", [pending.rows.map((r) => r.id)]);
   return changed;

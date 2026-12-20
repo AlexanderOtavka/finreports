@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { recategorize } from "../src/server/actions.js";
 import { SampleAdapter } from "../src/server/adapters/sample.js";
-import { CategoryIndex, createCategory, listCategories, lockCategories, renameCategory } from "../src/server/categories.js";
+import { CategoryIndex, createCategory, listCategories, renameCategory } from "../src/server/categories.js";
 import { deleteCategory } from "../src/server/category-delete.js";
 import { inTransaction } from "../src/server/db.js";
 import { loadActiveRules, saveRule } from "../src/server/rules.js";
 import { SyncService } from "../src/server/sync.js";
 import { descriptionKeyRule, merchantKeyRule } from "../src/shared/rules.js";
-import { freshDb, silentLog } from "./helpers.js";
+import { BACKEND_DIRTY, freshDb, silentLog } from "./helpers.js";
 
 const END = "2026-09-30";
 const ACTOR = "owner@example.com";
@@ -23,7 +23,7 @@ describe("renaming and deleting categories", async () => {
   const txn = async (id: number) =>
     (
       await db.query<{ category_id: string | null; category_provenance: string | null; backend_dirty: boolean; backend_category: string | null }>(
-        "SELECT category_id, category_provenance, backend_dirty, backend_category FROM txn WHERE id = $1",
+        `SELECT category_id, category_provenance, ${BACKEND_DIRTY}, backend_category FROM txn WHERE id = $1`,
         [id],
       )
     ).rows[0]!;
@@ -50,7 +50,11 @@ describe("renaming and deleting categories", async () => {
     await sync.pushDirty();
     const write = await db.query("SELECT category_name FROM sample_backend_write WHERE external_id = $1", [row.external_id]);
     expect(write.rows[0]).toEqual({ category_name: "Wash and fold" });
-    expect(await txn(row.id)).toMatchObject({ category_id: laundry, backend_dirty: false, backend_category: "Wash and fold" });
+    // Written: not dirty any more. `backend_category` is only ever what the backend reports, so
+    // it has the new name once a sync has seen it (and knows it for our own write's echo).
+    expect(await txn(row.id)).toMatchObject({ category_id: laundry, backend_dirty: false });
+    await sync.run();
+    expect(await txn(row.id)).toMatchObject({ category_id: laundry, category_provenance: "manual", backend_dirty: false, backend_category: "Wash and fold" });
 
     // The backend (its own rules, say) still writing the old name: no new category, it lands here.
     const before = await categoryCount();
@@ -87,14 +91,16 @@ describe("renaming and deleting categories", async () => {
     expect(await txn(byHand.id)).toMatchObject({ category_id: restaurant, category_provenance: "manual", backend_dirty: true });
     expect(await txn(plaidRow.id)).toMatchObject({ category_id: restaurant, category_provenance: "plaid", backend_dirty: false });
     await sync.pushDirty();
-    expect((await txn(byHand.id)).backend_category).toBe("Restaurants");
+    await sync.run();
+    expect(await txn(byHand.id)).toMatchObject({ category_provenance: "manual", backend_dirty: false, backend_category: "Restaurants" });
 
     const index = await CategoryIndex.load(db);
     expect(index.has(coffee)).toBe(false);
     expect(index.idForPlaid({ primary: "FOOD_AND_DRINK", detailed: "COFFEE" })).toBe(restaurant);
     expect(index.idForName("Coffee")).toBe(restaurant);
-    const logged = await db.query("SELECT count(*) AS n FROM decision_event WHERE action = 'category_delete' AND old_category_id = $1", [coffee]);
-    expect(Number(logged.rows[0].n)).toBe(inCoffee);
+    // One decision: the transactions follow by projection, not by being rewritten one by one.
+    const logged = await db.query("SELECT txn_id, new_category_id FROM decision_event WHERE action = 'category_delete' AND old_category_id = $1", [coffee]);
+    expect(logged.rows).toEqual([{ txn_id: null, new_category_id: restaurant }]);
 
     // A full sync leaves them where they went, and makes no new "Coffee".
     const before = await categoryCount();
@@ -122,27 +128,5 @@ describe("renaming and deleting categories", async () => {
     expect(index.idForName("Travel")).toBeNull();
     expect(index.knows("Travel")).toBe(true);
     await expect(deleteCategory(db, "travel", null, { actor: ACTOR })).rejects.toMatchObject({ statusCode: 404 });
-  });
-
-  it("makes a delete wait for a sync (or pick, or rule save) already mapping onto the tree", async () => {
-    const victim = await createCategory(db, { name: "Short-lived" });
-    let release!: () => void;
-    const held = new Promise<void>((r) => (release = r));
-    let locked!: () => void;
-    const isLocked = new Promise<void>((r) => (locked = r));
-    const reader = inTransaction(db, async (client) => {
-      await lockCategories(client, "shared");
-      locked();
-      await held;
-    });
-    await isLocked;
-    let done = false;
-    const deleting = deleteCategory(db, victim.id, null, { actor: ACTOR }).then(() => (done = true));
-    await new Promise((r) => setTimeout(r, 200));
-    expect(done).toBe(false);
-    release();
-    await reader;
-    await deleting;
-    expect(done).toBe(true);
   });
 });

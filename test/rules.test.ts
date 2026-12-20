@@ -14,7 +14,8 @@ import {
   type Predicate,
   type RuleDefinition,
 } from "../src/shared/rules.js";
-import { freshDb } from "./helpers.js";
+import { materialize } from "../src/server/projection/materialize.js";
+import { BACKEND_DIRTY, freshDb, importTxn } from "./helpers.js";
 
 describe("merchant keys", () => {
   it.each([
@@ -67,23 +68,20 @@ describe("predicates", () => {
   });
 });
 
+const lastEventId = async (db: Db) => Number((await db.query("SELECT coalesce(max(id), 0) AS id FROM decision_event")).rows[0].id);
+
 let seq = 0;
-async function addTxn(db: Db, fields: { merchant?: string | null; description: string; amount?: number; category?: string | null; provenance?: string }) {
+async function addTxn(db: Db, fields: { merchant?: string | null; description: string; amount?: number; category?: string | null; provenance?: "plaid" | "backend" | "manual" }) {
   seq += 1;
-  const res = await db.query<{ id: number }>(
-    `INSERT INTO txn (backend, external_id, date, amount, type, merchant, merchant_key, description, category_id, category_provenance)
-     VALUES ('sample', $1, '2026-05-01', $2, 'withdrawal', $3, $4, $5, $6, $7) RETURNING id`,
-    [
-      `x${seq}`,
-      fields.amount ?? -20,
-      fields.merchant ?? null,
-      merchantKey(fields.merchant ?? null, fields.description),
-      fields.description,
-      fields.category ?? "general-merchandise.other-general-merchandise",
-      fields.provenance ?? "plaid",
-    ],
-  );
-  return res.rows[0]!.id;
+  return importTxn(db, {
+    externalId: `x${seq}`,
+    description: fields.description,
+    amount: fields.amount,
+    merchant: fields.merchant ?? null,
+    category: fields.category === undefined ? "general-merchandise.other-general-merchandise" : fields.category,
+    provenance: fields.provenance ?? "plaid",
+    needsRules: true,
+  });
 }
 
 const LAUNDRY = "personal-care.laundry-and-dry-cleaning";
@@ -106,6 +104,7 @@ describe("rules engine", async () => {
   });
 
   it("recategorizing with the merchant toggle creates a rule and backfills, logging every change", async () => {
+    const mark = await lastEventId(db);
     const res = await recategorize(
       db,
       source,
@@ -117,7 +116,7 @@ describe("rules engine", async () => {
     const ruleId = res.rule!.id;
 
     const rows = await db.query<{ id: number; category_id: string; category_provenance: string; backend_dirty: boolean }>(
-      "SELECT id, category_id, category_provenance, backend_dirty FROM txn WHERE id = ANY($1) ORDER BY id",
+      `SELECT id, category_id, category_provenance, ${BACKEND_DIRTY} FROM txn WHERE id = ANY($1) ORDER BY id`,
       [[plaidRow, manualRow, backendRow, source]],
     );
     expect(rows.rows).toEqual([
@@ -127,7 +126,7 @@ describe("rules engine", async () => {
       { id: source, category_id: LAUNDRY, category_provenance: "manual", backend_dirty: true },
     ]);
 
-    const events = await db.query("SELECT action, txn_id, old_category_id, new_category_id, new_provenance, rule_id, ui_context FROM decision_event ORDER BY id");
+    const events = await db.query("SELECT action, txn_id, old_category_id, new_category_id, new_provenance, rule_id, ui_context FROM decision_event WHERE id > $1 ORDER BY id", [mark]);
     expect(events.rows.map((e) => e.action)).toEqual(["recategorize", "rule_create", "rule_backfill", "rule_backfill"]);
     expect(events.rows[0]).toMatchObject({
       txn_id: source,
@@ -157,8 +156,7 @@ describe("rules engine", async () => {
     const fresh = await addTxn(db, { description: "SQ *SUDS WASH AND FOLD 5555 BROOKLYN NY" });
     const manual = await addTxn(db, { description: "SQ *SUDS WASH AND FOLD 6666 BROOKLYN NY", provenance: "manual", category: "food-and-drink.coffee" });
     const backend = await addTxn(db, { description: "SQ *SUDS WASH AND FOLD 7777 BROOKLYN NY", provenance: "backend", category: "food-and-drink.coffee" });
-    const changed = await applyRulesToPending(db, categories);
-    expect(changed).toBeGreaterThanOrEqual(1);
+    await applyRulesToPending(db, categories);
     const rows = await db.query<{ id: number; category_id: string; category_provenance: string; needs_rules: boolean }>(
       "SELECT id, category_id, category_provenance, needs_rules FROM txn WHERE id = ANY($1) ORDER BY id",
       [[fresh, manual, backend]],
@@ -230,34 +228,27 @@ describe("rules that set the merchant", async () => {
     merchantProvenance?: string;
     description: string;
     category?: string | null;
-    provenance?: string;
+    provenance?: "plaid" | "backend" | "manual";
     type?: string;
     needsRules?: boolean;
   }) {
     n += 1;
-    const merchant = f.merchant ?? null;
-    const res = await db.query<{ id: number }>(
-      `INSERT INTO txn (backend, external_id, date, amount, type, merchant, backend_merchant, merchant_key, description,
-         category_id, category_provenance, needs_rules, merchant_provenance)
-       VALUES ('sample', $1, '2025-05-01', -20, $2, $3, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [
-        `m${n}`,
-        f.type ?? "withdrawal",
-        merchant,
-        merchantKey(merchant, f.description),
-        f.description,
-        f.category ?? null,
-        f.provenance ?? (f.category ? "plaid" : null),
-        f.needsRules ?? false,
-        f.merchantProvenance ?? "backend",
-      ],
-    );
-    return res.rows[0]!.id;
+    return importTxn(db, {
+      externalId: `m${n}`,
+      date: "2025-05-01",
+      description: f.description,
+      type: f.type,
+      merchant: f.merchant ?? null,
+      merchantProvenance: f.merchantProvenance,
+      category: f.category ?? null,
+      provenance: f.provenance ?? (f.category ? "plaid" : null),
+      needsRules: f.needsRules ?? false,
+    });
   }
   const row = async (id: number) =>
     (
       await db.query(
-        "SELECT merchant, merchant_key, merchant_provenance, merchant_dirty, category_id, category_provenance, backend_dirty FROM txn WHERE id = $1",
+        `SELECT merchant, merchant_key, merchant_provenance, merchant_dirty, category_id, category_provenance, ${BACKEND_DIRTY} FROM txn WHERE id = $1`,
         [id],
       )
     ).rows[0];
@@ -287,6 +278,7 @@ describe("rules that set the merchant", async () => {
   });
 
   it("backfills both, marks both for write-through, and logs the merchant", async () => {
+    const mark = await lastEventId(db);
     const saved = await save(rule);
     expect(saved).toMatchObject({ action: "rule_create", version: 1, backfilled: 5 });
     const p = `rule:${saved.id}`;
@@ -305,7 +297,7 @@ describe("rules that set the merchant", async () => {
     expect(await row(byHand)).toMatchObject({ merchant: "Joe's Corner", merchant_provenance: "manual", merchant_dirty: false, category_id: GROCERIES });
     expect(await row(transfer)).toMatchObject({ merchant: null, category_id: null });
 
-    const events = await db.query("SELECT action, txn_id, old_merchant, new_merchant, old_category_id, new_category_id, new_provenance, schema_version FROM decision_event ORDER BY id");
+    const events = await db.query("SELECT action, txn_id, old_merchant, new_merchant, old_category_id, new_category_id, new_provenance, schema_version FROM decision_event WHERE id > $1 ORDER BY id", [mark]);
     expect(events.rows[0]).toMatchObject({ action: "rule_create", txn_id: null, old_merchant: null, new_merchant: "Trader Joe's", new_category_id: GROCERIES, schema_version: 3 });
     const backfills = new Map(events.rows.slice(1).map((e) => [e.txn_id, e]));
     expect(backfills.get(csvA)).toMatchObject({ action: "rule_backfill", old_merchant: null, new_merchant: "Trader Joe's", old_category_id: null, new_category_id: GROCERIES, new_provenance: p });
@@ -325,6 +317,7 @@ describe("rules that set the merchant", async () => {
   it("after a sync: the merchant first, then the newest rule for a category", async () => {
     const fresh = await add({ description: "TRADER JOE'S #570", needsRules: true });
     expect(await applyRulesToPending(db, categories)).toBe(1);
+    await materialize(db);
     const rules = await loadActiveRules(db);
     expect(await row(fresh)).toMatchObject({
       merchant: "Trader Joe's",
@@ -349,6 +342,7 @@ describe("rules that set the merchant", async () => {
   it("after a sync, leaves a merchant renamed in the ledger alone; a backfill someone asks for does not", async () => {
     const edited = await add({ merchant: "TJ's", merchantProvenance: "edited", description: "TRADER JOE'S #580", needsRules: true });
     await applyRulesToPending(db, categories);
+    await materialize(db);
     expect(await row(edited)).toMatchObject({ merchant: "TJ's", merchant_provenance: "edited" });
     // Saving the rule that names Trader Joe's again, applied to the past, does.
     const named = (await loadActiveRules(db)).find((r) => ruleActions(r.definition).merchant === "Trader Joe's")!;

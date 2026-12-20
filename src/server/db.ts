@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
+import { materialize } from "./projection/materialize.js";
 
 // Return numerics and bigints as numbers: amounts fit comfortably, ids too.
 pg.types.setTypeParser(pg.types.builtins.NUMERIC, (v) => Number(v));
@@ -30,19 +31,26 @@ export function createPool(databaseUrl: string | undefined, env = process.env): 
   return pool;
 }
 
+/**
+ * Runs `fn` in a transaction. Once it commits, the category projection is brought up to date
+ * (see projection/materialize.ts), so that what the transaction logged or imported reads back
+ * at once.
+ */
 export async function inTransaction<T>(db: Db, fn: (client: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await db.connect();
+  let result: T;
   try {
     await client.query("BEGIN");
-    const result = await fn(client);
+    result = await fn(client);
     await client.query("COMMIT");
-    return result;
   } catch (err) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw err;
   } finally {
     client.release();
   }
+  await materialize(db);
+  return result;
 }
 
 /** The app's root directory (the one holding package.json and migrations/). */

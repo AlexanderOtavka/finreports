@@ -27,13 +27,22 @@ export interface TxnRow {
   longitude: number | null;
   notes: string | null;
   tags: string[];
+  /** The category name as the backend last reported it (never what we wrote). */
   backend_category: string | null;
+  /** `backend_category` is the one the backend's importer derived from Plaid's. */
+  backend_category_from_plaid: boolean;
+  /** Projected (projection/): written only by the materializer. */
   category_id: string | null;
   /** `plaid`, `backend`, `manual` or `rule:<id>`; null exactly when there is no category. */
   category_provenance: string | null;
   category_set_at: Date | null;
-  backend_dirty: boolean;
   needs_rules: boolean;
+  /** When what rules look at last changed: rules apply as they stood then. */
+  rules_input_at: Date;
+  /** The pending transaction this posted one replaces. */
+  replaces_txn_id: number | null;
+  /** The newest write-back the backend has been seen to have. */
+  writeback_seen: number;
   backend_updated_at: Date | null;
   first_seen_at: Date;
   synced_at: Date;
