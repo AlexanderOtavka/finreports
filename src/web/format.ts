@@ -48,6 +48,23 @@ export function formatRangeShort(from: string, to: string, asOf: string, numeric
   return `${md(f)} – ${md(t)}${year}`;
 }
 
+/**
+ * What a date field's value comes to while it is typed in, or null to wait. A browser's field
+ * holds each digit of the year as it comes ("0002", "0020", "0202", "2026"), so a date counts
+ * once its year has four digits. `done` (the field left, or Enter): two digits are this
+ * century's ("26" is 2026; "2" reads as "02", the field can't tell them apart); three are not
+ * a date yet.
+ */
+export function typedDate(value: string, done: boolean, now = today()): string | null {
+  const m = /^(\d{4,})-(\d{2})-(\d{2})$/.exec(value);
+  if (!m) return null;
+  const year = Number(m[1]);
+  if (year >= 1000) return value;
+  if (!done || year >= 100) return null;
+  const century = Math.floor(Number(now.slice(0, 4)) / 100) * 100;
+  return `${century + year}-${m[2]}-${m[3]}`;
+}
+
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 /** The day of `ms` (ms since the epoch) in the browser's zone, as an ISO date. */

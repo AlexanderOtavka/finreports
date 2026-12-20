@@ -11,6 +11,7 @@ import { ruleDefinitionSchema, type RuleDefinition } from "../shared/rules.js";
 import { api, ApiError, isOffline, login, type ReportQuery } from "./api.js";
 import { CategoryTree } from "./categories.js";
 import { AccountFilter } from "./components/AccountFilter.js";
+import { DateInput } from "./components/DateInput.js";
 import { Chart } from "./components/Chart.js";
 import { TxnSheet } from "./components/TxnSheet.js";
 import { SearchBox, SearchStatus } from "./components/SearchBox.js";
@@ -1048,22 +1049,11 @@ export function App() {
             <div className="custom-range">
               <label>
                 From
-                <input
-                  type="date"
-                  value={view.from}
-                  max={view.to}
-                  onChange={(e) => e.target.value && navigate({ ...view, range: null, from: e.target.value, path: [] }, false)}
-                />
+                <DateInput value={view.from} max={view.to} onCommit={(from) => navigate({ ...view, range: null, from, path: [] }, false)} />
               </label>
               <label>
                 To
-                <input
-                  type="date"
-                  value={view.to}
-                  min={view.from}
-                  max={asOf}
-                  onChange={(e) => e.target.value && navigate({ ...view, range: null, to: e.target.value, path: [] }, false)}
-                />
+                <DateInput value={view.to} min={view.from} max={asOf} onCommit={(to) => navigate({ ...view, range: null, to, path: [] }, false)} />
               </label>
             </div>
           )}

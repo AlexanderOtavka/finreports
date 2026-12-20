@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { dataAsOf, formatRangeShort, localDate, rangeAsOf } from "../src/web/format.js";
+import { dataAsOf, formatRangeShort, typedDate, localDate, rangeAsOf } from "../src/web/format.js";
 
 describe("ranges as of the data on screen", () => {
   afterEach(() => vi.useRealTimers());
@@ -42,5 +42,23 @@ describe("custom dates on the range bar", () => {
     expect(formatRangeShort("2025-11-21", "2026-01-20", "2026-12-20")).toBe("Nov 21 ’25 – Jan 20 ’26");
     expect(formatRangeShort("2025-11-21", "2026-01-20", "2026-12-20", true)).toBe("11/21/25 – 1/20/26");
     expect(formatRangeShort("2026-11-21", "2026-12-20", "2026-12-20", true)).toBe("Nov 21 – Dec 20");
+  });
+});
+
+describe("a date as it is typed", () => {
+  it("waits for the year's four digits", () => {
+    expect(typedDate("0002-01-01", false)).toBeNull();
+    expect(typedDate("0020-01-01", false)).toBeNull();
+    expect(typedDate("0202-01-01", false)).toBeNull();
+    expect(typedDate("2026-01-01", false)).toBe("2026-01-01");
+  });
+  it("takes two digits as this century's once the field is left", () => {
+    expect(typedDate("0026-01-01", true, "2026-12-20")).toBe("2026-01-01");
+    expect(typedDate("0099-03-04", true, "2026-12-20")).toBe("2099-03-04");
+  });
+  it("is no date with three digits, or nothing", () => {
+    expect(typedDate("0002-01-01", true, "2026-12-20")).toBe("2002-01-01");
+    expect(typedDate("0202-01-01", true)).toBeNull();
+    expect(typedDate("", true)).toBeNull();
   });
 });

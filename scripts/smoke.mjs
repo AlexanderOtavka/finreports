@@ -340,6 +340,23 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.waitForFunction(() => new URL(location.href).searchParams.has("from"));
     assert(urlParams().from === ninety.from && urlParams().to === ninety.to && !urlParams().range, "custom keeps the dates in the URL");
     await shot("range-custom");
+    // Typing a date: nothing moves until the year has its four digits ("2" is not the year 2),
+    // and two digits, once the field is left, are this century's.
+    const year = ninety.to.slice(0, 4);
+    const fromField = page.locator(".custom-range input").first();
+    await fromField.focus();
+    await page.keyboard.type(`0101${year.slice(0, 3)}`);
+    await page.waitForTimeout(200);
+    assert(urlParams().from === ninety.from, `a half-typed year leaves the range alone (${page.url()})`);
+    await page.keyboard.type(year.slice(3));
+    await page.waitForFunction((y) => new URL(location.href).searchParams.get("from") === `${y}-01-01`, year);
+    await fromField.blur();
+    await fromField.focus();
+    await page.keyboard.type(`0201${year.slice(2)}`);
+    await page.waitForTimeout(200);
+    assert(urlParams().from === `${year}-01-01`, "two digits wait for the field to be left");
+    await fromField.blur();
+    await page.waitForFunction((y) => new URL(location.href).searchParams.get("from") === `${y}-02-01`, year);
     // Use 12 months so every sample merchant is in range.
     await page.getByTestId("range-12m").click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("range") === "12m");
