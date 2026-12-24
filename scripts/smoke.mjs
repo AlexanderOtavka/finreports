@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { checkDateTyping, checkPhoneChrome, checkPopovers, checkStill } from "./ux-rules.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = join(root, "smoke-output");
@@ -37,6 +38,11 @@ const VIEWPORTS = {
   // An 11-inch iPad Air in portrait, the app added to the Home Screen.
   ipad: { viewport: { width: 820, height: 1180 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, safeArea: { top: 24, bottom: 20 } },
 };
+
+// On a phone, how far down the page the top bar and the filters may reach, under the safe area:
+// what they take now (142px in the browser: the navbar, the tabs, one line of filters), and a
+// little room.
+const PHONE_CHROME_BUDGET = 148;
 
 function which(cmd) {
   try {
@@ -357,12 +363,20 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     assert(urlParams().from === `${year}-01-01`, "two digits wait for the field to be left");
     await fromField.blur();
     await page.waitForFunction((y) => new URL(location.href).searchParams.get("from") === `${y}-02-01`, year);
+    // The UX rules (AGENTS.md), for every menu and date field there is: over the page, Escape
+    // and a tap outside close it and do nothing else; a whole date typed is one change.
+    await checkPopovers(page, { touch: Boolean(options.hasTouch) });
+    await customDates();
+    await checkDateTyping(page);
+    await page.keyboard.press("Escape");
+    await page.getByTestId("range-menu").waitFor({ state: "detached" });
     // Use 12 months so every sample merchant is in range.
     await page.getByTestId("range-12m").click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("range") === "12m");
     assert((await range()).from.endsWith("-01"), "12 months start on the 1st");
     await page.getByTestId("ranked-row").first().waitFor();
     await shot("load");
+    if (!roomy) await checkPhoneChrome(page, PHONE_CHROME_BUDGET + (safeArea?.top ?? 0));
 
     // 1a. Offline: the service worker has the app's files, and the page a copy of the data, so
     //     a reload with no network draws the same chart at once and says it is offline. Back
@@ -462,12 +476,17 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     const listTotal = Number((await page.getByTestId("txn-count").innerText()).replace(/\D/g, ""));
     const allRows = await chartRows();
     const beforeSearch = page.url();
-    await page.getByTestId("search-open").click();
-    await page.getByTestId("search-input").waitFor();
-    assert(await page.getByTestId("search-input").evaluate((el) => el === document.activeElement), "the search box has focus");
-    await shot("search-open");
-    await page.getByTestId("search-input").fill("trader");
-    const traders = await searched();
+    // Opening the search makes room for its box (on a phone, a line of its own), and nothing
+    // more; typing in it changes what is under it, not where it is.
+    let traders;
+    await checkStill(page, "opening the search and typing in it", async () => {
+      await page.getByTestId("search-open").click();
+      await page.getByTestId("search-input").waitFor();
+      assert(await page.getByTestId("search-input").evaluate((el) => el === document.activeElement), "the search box has focus");
+      await shot("search-open");
+      await page.getByTestId("search-input").fill("trader");
+      traders = await searched();
+    }, { room: ".controls .search-box" });
     assert(traders > 5 && traders < listTotal, `"trader" narrows the list (${traders} of ${listTotal})`);
     assert((await txnTexts()).every((t) => t.includes("Trader Joe")), "every result is Trader Joe's");
     assert((await page.locator("[data-testid=txn] mark").first().innerText()).toLowerCase() === "trader", "the match is highlighted");

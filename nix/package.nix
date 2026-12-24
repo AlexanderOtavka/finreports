@@ -18,6 +18,7 @@
       ../migrations
       ../public
       ../scripts
+      ../stylelint.config.mjs
       ../src
       ../test
     ];

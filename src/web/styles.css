@@ -47,6 +47,30 @@
   --shadow: 0 1px 2px rgb(16 24 40 / 4%);
   --shadow-pop: 0 8px 28px rgb(16 24 40 / 14%), 0 1px 3px rgb(16 24 40 / 8%);
   --ring: 0 0 0 3px rgb(58 111 216 / 22%);
+  /* Smaller shadows: the selected chip and segment, a switch's knob, the primary button, a
+     dragged group, the installed app's glass tab bar, the dev ribbon. */
+  --shadow-chip: 0 1px 3px rgb(0 0 0 / 12%), 0 0 0 0.5px rgb(0 0 0 / 4%);
+  --shadow-segment: 0 1px 3px rgb(0 0 0 / 15%);
+  --shadow-knob: 0 1px 2px rgb(0 0 0 / 25%);
+  --shadow-primary: 0 1px 2px rgb(16 24 40 / 12%), inset 0 1px 0 rgb(255 255 255 / 14%);
+  --shadow-drag: 0 6px 18px rgb(0 0 0 / 18%);
+  --shadow-glass: 0 10px 30px rgb(0 0 0 / 18%), 0 1px 3px rgb(0 0 0 / 10%);
+  --shadow-ribbon: 0 1px 2px rgb(0 0 0 / 30%);
+  /* Text and marks on a saturated fill (the dev ribbon, an error's toast), and a switch's knob. */
+  --on-fill: #ffffff;
+  --knob: #ffffff;
+  /* A search's matches, highlighted (in the text's own color, but in dark mode). */
+  --mark: #fde68a;
+  /* What dims the page under a sheet. */
+  --scrim: rgb(10 12 16 / 42%);
+  /* The toast is dark in both schemes; an error's is red. */
+  --toast: #1f2329;
+  --toast-edge: rgb(255 255 255 / 8%);
+  --toast-ink: #f3f4f6;
+  --toast-ok: #45c08a;
+  --toast-error: #b8352d;
+  --toast-error-edge: #a12d26;
+  --gift-new: #d81b60;
   font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   font-size: 15px;
   line-height: 1.42857;
@@ -94,6 +118,10 @@
     --shadow: 0 1px 2px rgb(0 0 0 / 30%);
     --shadow-pop: 0 10px 32px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 6%);
     --ring: 0 0 0 3px rgb(79 127 230 / 30%);
+    --shadow-chip: 0 1px 2px rgb(0 0 0 / 40%);
+    --mark: #7a5d12;
+    --mark-ink: #fff4cc;
+    --toast: #2b2d33;
   }
 }
 
@@ -149,6 +177,15 @@ a {
      the sheet and the toast, which float over the whole page, go higher. */
   --z-topbar: 10;
   --z-sticky-head: 9;
+  /* The Rules tab's filters, sticky under the tabs, over its cards. */
+  --z-rules-filters: 5;
+  /* Over the whole page, lowest first: the sheet, the update banner, the toast, the dev
+     ribbon, a rules group being dragged. */
+  --z-sheet: 20;
+  --z-banner: 29;
+  --z-toast: 30;
+  --z-ribbon: 40;
+  --z-drag: 50;
 }
 .page {
   max-width: var(--page-max);
@@ -239,7 +276,7 @@ a {
   height: 32px;
   overflow: hidden;
   pointer-events: none;
-  z-index: 40;
+  z-index: var(--z-ribbon);
 }
 .dev-ribbon span {
   position: absolute;
@@ -248,14 +285,14 @@ a {
   width: 56px;
   transform: rotate(-45deg);
   background: var(--warning);
-  color: #fff;
+  color: var(--on-fill);
   font-size: 7px;
   font-weight: 700;
   line-height: 11px;
   letter-spacing: 0.08em;
   text-align: center;
   text-transform: uppercase;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 30%);
+  box-shadow: var(--shadow-ribbon);
 }
 /* The data on screen is a copy kept on this device: updating, or offline. */
 .sync-status {
@@ -513,7 +550,7 @@ a {
     background: var(--glass);
     -webkit-backdrop-filter: blur(16px) saturate(1.8);
     backdrop-filter: blur(16px) saturate(1.8);
-    box-shadow: 0 10px 30px rgb(0 0 0 / 18%), 0 1px 3px rgb(0 0 0 / 10%), inset 0 1px 0 var(--glass-shine);
+    box-shadow: var(--shadow-glass), inset 0 1px 0 var(--glass-shine);
   }
   :root[data-standalone] .tab {
     max-width: none;
@@ -734,12 +771,11 @@ a {
   background: var(--surface);
   color: var(--text);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 12%), 0 0 0 0.5px rgb(0 0 0 / 4%);
+  box-shadow: var(--shadow-chip);
 }
 @media (prefers-color-scheme: dark) {
   .range-bar .chip.selected {
     background: var(--border);
-    box-shadow: 0 1px 2px rgb(0 0 0 / 40%);
   }
 }
 /* The calendar: the other ranges and custom dates. Its label is the range it holds, if any. */
@@ -1306,19 +1342,10 @@ a {
 .txn-list mark,
 .ranked mark,
 .builder-list mark {
-  background: #fde68a;
-  color: inherit;
+  background: var(--mark);
+  color: var(--mark-ink, inherit);
   border-radius: 2px;
-  box-shadow: 0 0 0 1px #fde68a;
-}
-@media (prefers-color-scheme: dark) {
-  .txn-list mark,
-  .ranked mark,
-  .builder-list mark {
-    background: #7a5d12;
-    box-shadow: 0 0 0 1px #7a5d12;
-    color: #fff4cc;
-  }
+  box-shadow: 0 0 0 1px var(--mark);
 }
 .txn-hit {
   font-size: 0.78rem;
@@ -1500,8 +1527,8 @@ a {
 .sheet-backdrop {
   position: fixed;
   inset: 0;
-  background: rgb(10 12 16 / 42%);
-  z-index: 20;
+  background: var(--scrim);
+  z-index: var(--z-sheet);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1813,8 +1840,8 @@ a {
   width: 1.4rem;
   height: 1.4rem;
   border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
+  background: var(--knob);
+  box-shadow: var(--shadow-knob);
   transition: transform 0.15s;
 }
 .switch:checked {
@@ -1851,7 +1878,7 @@ a {
   background: var(--accent);
   color: var(--accent-ink);
   font-weight: 600;
-  box-shadow: 0 1px 2px rgb(16 24 40 / 12%), inset 0 1px 0 rgb(255 255 255 / 14%);
+  box-shadow: var(--shadow-primary);
   padding: 0.6rem 1rem;
   cursor: pointer;
   overflow: hidden;
@@ -1920,7 +1947,7 @@ a {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-pop);
   font-size: 0.93rem;
-  z-index: 29;
+  z-index: var(--z-banner);
   animation: rise 0.2s ease-out;
 }
 .update-reload {
@@ -1953,9 +1980,9 @@ a {
   left: calc(50% + var(--rail-w) / 2);
   bottom: calc(1rem + var(--bottom-clear));
   transform: translateX(-50%);
-  background: #1f2329;
-  border: 1px solid rgb(255 255 255 / 8%);
-  color: #f3f4f6;
+  background: var(--toast);
+  border: 1px solid var(--toast-edge);
+  color: var(--toast-ink);
   padding: 0.7rem 1rem;
   border-radius: var(--radius-lg);
   font-size: 0.93rem;
@@ -1963,7 +1990,7 @@ a {
   width: max-content;
   max-width: calc(100% - 2rem);
   box-shadow: var(--shadow-pop);
-  z-index: 30;
+  z-index: var(--z-toast);
   animation: rise 0.2s ease-out;
 }
 /* What it did, in its color: a check's green, or an error's red. */
@@ -1974,21 +2001,16 @@ a {
   height: 0.5rem;
   margin-right: 0.6rem;
   border-radius: 50%;
-  background: #45c08a;
+  background: var(--toast-ok);
   vertical-align: 0.08em;
 }
 .toast.error {
-  background: #b8352d;
-  border-color: #a12d26;
-  color: #fff;
+  background: var(--toast-error);
+  border-color: var(--toast-error-edge);
+  color: var(--on-fill);
 }
 .toast.error::before {
-  background: #fff;
-}
-@media (prefers-color-scheme: dark) {
-  .toast {
-    background: #2b2d33;
-  }
+  background: var(--on-fill);
 }
 
 /* --- Rules builder: groups of transactions missing a merchant or a category --------------- */
@@ -2074,7 +2096,7 @@ a {
 .rules-searchbar {
   position: sticky;
   top: var(--sticky-top);
-  z-index: 5;
+  z-index: var(--z-rules-filters);
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -2168,14 +2190,14 @@ a {
 /* A new rule on its way from its group to the rules. */
 .builder-group.flight-ghost {
   position: fixed;
-  z-index: 50;
+  z-index: var(--z-drag);
   margin: 0;
   transform-origin: top left;
   pointer-events: none;
   background: var(--surface);
   border: 1px solid var(--accent);
   border-radius: var(--radius);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 18%);
+  box-shadow: var(--shadow-drag);
 }
 .landed {
   animation: landed 1.2s ease-out;
@@ -2477,7 +2499,7 @@ a {
   padding: 0.25rem 0.5rem;
   font-size: 0.85rem;
   white-space: nowrap;
-  color: #d81b60;
+  color: var(--gift-new);
 }
 .gift-dates {
   display: grid;
@@ -3094,7 +3116,7 @@ h2.ts-title-merchant {
   background: var(--surface);
   color: var(--text);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 15%);
+  box-shadow: var(--shadow-segment);
 }
 @media (prefers-color-scheme: dark) {
   .ts-segmented button.selected {
@@ -3563,4 +3585,18 @@ h2.ts-title-merchant {
 }
 .rec-legend .rec-dot-ended::after {
   inset: 3.5px 0;
+}
+
+/* With less motion asked for, what slides or grows in fades in instead, and the bump is still.
+   Last, so it wins over each one's own animation. */
+@media (prefers-reduced-motion: reduce) {
+  .search-box,
+  .sheet,
+  .update-banner,
+  .toast {
+    animation-name: fade;
+  }
+  .bump {
+    animation: none;
+  }
 }

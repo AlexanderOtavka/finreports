@@ -354,16 +354,27 @@ npm ci
 # Unit tests: a throwaway PostgreSQL is started from PATH (or set TEST_DATABASE_URL).
 npm test
 
-# Typecheck and build
+# Typecheck, lint the CSS, and build
 npm run typecheck
+npm run lint
 npm run build
 
-# Run locally against the sample data (needs a PostgreSQL at DATABASE_URL)
+# Run locally against the sample data, with a throwaway PostgreSQL and no login
+scripts/dev-sample.sh   # http://localhost:8099/reports/
+# or against a PostgreSQL of your own:
 BACKEND=sample DEV_AUTH_BYPASS=i-understand-this-disables-login \
   DATABASE_URL=postgresql://postgres@127.0.0.1:5432/postgres \
   npm start      # http://localhost:8080/reports/
 # or, with hot reload of the UI: npm run dev:server, plus npm run dev (proxies the API)
 ```
+
+The UX rules every change keeps are in [AGENTS.md](AGENTS.md), each with the check that holds
+it to them. Some are Stylelint rules (`scripts/stylelint-ux.mjs`): colors from `:root` tokens,
+z-index from its `--z-*` layers, and a fade for whatever moves under reduced motion. The rest
+run in the smoke test (`scripts/ux-rules.mjs`), against every menu and date field the app has:
+menus lie over the page, close on Escape or a tap outside without that tap doing anything else,
+and are calm under reduced motion; a typed date changes the report once; opening and typing a
+search doesn't push the page down; and on a phone the top bar and filters fit their budget.
 
 ### Headless-browser smoke test
 
