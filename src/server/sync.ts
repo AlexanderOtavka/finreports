@@ -1,6 +1,6 @@
 import { merchantKey } from "../shared/merchant.js";
 import type { BackendAdapter } from "./adapters/types.js";
-import { CategoryIndex, ensureBackendCategories } from "./categories.js";
+import { CategoryIndex, ensureBackendCategories, lockCategories } from "./categories.js";
 import { inTransaction, type Db } from "./db.js";
 import { applyRulesToPending } from "./rules.js";
 import type { TxnRow } from "./txns.js";
@@ -95,6 +95,7 @@ export class SyncService {
     try {
       const changes = await this.adapter.listChanges(state.cursor, { full });
       const stats = await inTransaction(this.db, async (client) => {
+        await lockCategories(client, "shared");
         await ensureBackendCategories(
           client,
           changes.txns.flatMap((t) => (t.category ? [t.category] : [])),

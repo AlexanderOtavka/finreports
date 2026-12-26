@@ -1,7 +1,7 @@
 import type { RecategorizeRequest, RecategorizeResponse, SuggestionsDto } from "../shared/api.js";
 import { merchantKey } from "../shared/merchant.js";
 import { merchantRule } from "../shared/rules.js";
-import { CategoryIndex } from "./categories.js";
+import { CategoryIndex, lockCategories } from "./categories.js";
 import { inTransaction, type Db, type Queryable } from "./db.js";
 import { appendDecision } from "./decisions.js";
 import { HttpError } from "./errors.js";
@@ -24,6 +24,7 @@ export async function recategorize(
   actor: string,
 ): Promise<RecategorizeResponse> {
   return inTransaction(db, async (client) => {
+    await lockCategories(client, "shared");
     const categories = await CategoryIndex.load(client);
     if (req.categoryId !== undefined && !categories.has(req.categoryId)) throw new HttpError(400, "unknown category");
     const found = await client.query<TxnRow>("SELECT * FROM txn WHERE id = $1 AND deleted_at IS NULL FOR UPDATE", [txnId]);

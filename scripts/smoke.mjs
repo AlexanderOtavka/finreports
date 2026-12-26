@@ -1000,6 +1000,94 @@ async function runFlow(name, { safeArea, ...options }, chromiumPath, pg) {
     await page.getByTestId("report-spending-by-category").click();
     await page.getByTestId("ranked-row").first().waitFor();
 
+    // 12e. A category of your own, from the category page: a search that names none offers to
+    //      add it, under the top-level categories it found (a transaction's), or anywhere, a new
+    //      top-level category included (a rule's). Either way the new one is picked at once.
+    await page.goto(`${server.base}/reports/?r=spending-by-category&range=30d&p=food-and-drink`);
+    const petRow = page.locator("[data-testid=txn]").first();
+    const petId = await petRow.getAttribute("data-txn-id");
+    await petRow.click();
+    await page.getByTestId("sheet").waitFor();
+    await page.getByTestId("edit-category").click();
+    assert((await page.getByTestId("new-category").count()) === 1, "every category ends with a way to add one");
+    await page.getByTestId("category-search").fill("pet");
+    await page.locator('[data-testid=add-category-in][data-parent-id="general-merchandise"]').waitFor();
+    await shot("category-add");
+    await page.locator('[data-testid=add-category-in][data-parent-id="general-merchandise"]').click();
+    await page.getByTestId("category-editor").waitFor({ state: "detached" });
+    assert((await page.getByTestId("edit-category").innerText()).includes("Pet"), `the new category is picked (${await page.getByTestId("edit-category").innerText()})`);
+    await page.getByTestId("save").click();
+    await page.getByTestId("sheet").waitFor({ state: "detached" });
+    await page.goto(`${server.base}/reports/?r=spending-by-category&range=30d&p=general-merchandise`);
+    await page.locator(`[data-testid=txn][data-txn-id="${petId}"]`, { hasText: "Pet" }).waitFor();
+    // An existing name is picked, not added again.
+    await page.goto(`${server.base}/reports/?r=rules-builder`);
+    await page.getByTestId("builder-filter-rules").click();
+    await page.locator("[data-testid=rule-item]", { hasText: "Restaurants" }).first().click();
+    await page.locator("[data-testid=sheet][data-kind=rule]").waitFor();
+    await page.getByTestId("edit-category").click();
+    await page.getByTestId("category-search").fill("Pet");
+    await page.locator('[data-testid=category-editor] [data-category-id="general-merchandise.pet"]').waitFor();
+    assert((await page.getByTestId("add-category").count()) === 0, "no offer to add a name that is there");
+    await page.getByTestId("category-search").fill("Hobbies");
+    await page.getByTestId("add-category-elsewhere").click();
+    await page.getByTestId("new-category-name").waitFor();
+    assert((await page.getByTestId("new-category-name").inputValue()) === "Hobbies", "the form starts from the search");
+    await page.locator('[data-testid=new-category-parent][data-parent-id=""]').click();
+    await page.getByTestId("new-category-kind-expense").click();
+    await shot("category-new-form");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await shot("category-new-form-dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.getByTestId("new-category-save").click();
+    await page.getByTestId("category-editor").waitFor({ state: "detached" });
+    assert((await page.getByTestId("edit-category").innerText()).includes("Hobbies"), "the rule's new category is picked");
+    await page.getByTestId("preview-count").waitFor();
+    await page.getByTestId("save").click();
+    await page.getByTestId("sheet").waitFor({ state: "detached" });
+    await page.locator("[data-testid=rule-item]", { hasText: "Hobbies" }).first().waitFor();
+    const madeCategories = await api("categories");
+    assert(madeCategories.some((c) => c.id === "hobbies" && c.parentId === null && c.kind === "expense"), "Hobbies is top-level spending");
+    // 12f. Edit on the category page: rename Pet (its rules and transactions follow), then
+    //      delete Hobbies, sending what is in it (the rule just pointed at it) to Pets.
+    await page.locator("[data-testid=rule-item]", { hasText: "Hobbies" }).first().click();
+    await page.locator("[data-testid=sheet][data-kind=rule]").waitFor();
+    await page.getByTestId("edit-category").click();
+    await page.getByTestId("category-edit-mode").click();
+    await page.getByTestId("category-edit-hint").waitFor();
+    await shot("category-edit-mode");
+    await page.locator('[data-testid=category-editor] [data-category-id="general-merchandise.pet"]').click();
+    await page.getByTestId("category-rename").fill("Groceries");
+    await page.getByTestId("category-rename-taken").waitFor();
+    assert(await page.getByTestId("category-rename-save").isDisabled(), "a name in use is refused");
+    await page.getByTestId("category-rename").fill("Pets");
+    await shot("category-rename");
+    await page.getByTestId("category-rename-save").click();
+    await page.locator('[data-testid=category-editor] [data-category-id="general-merchandise.pet"]', { hasText: "Pets" }).waitFor();
+    await page.locator('[data-testid=category-editor] [data-category-id="hobbies"]').click();
+    await page.getByTestId("category-delete").click();
+    await page.getByTestId("category-usage").filter({ hasText: "1 rule" }).waitFor();
+    assert(await page.getByTestId("category-delete-confirm").isDisabled(), "a top-level category asks where its transactions go");
+    await page.getByTestId("delete-target-search").fill("pets");
+    await page.locator('[data-testid=delete-target][data-category-id="general-merchandise.pet"]').click();
+    await shot("category-delete");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await shot("category-delete-dark");
+    await page.emulateMedia({ colorScheme: "light" });
+    await page.getByTestId("category-delete-confirm").click();
+    await page.getByTestId("category-delete-page").waitFor({ state: "detached" });
+    // The rule sheet had Hobbies picked: it has Pets now, where Hobbies' rule went.
+    assert((await page.getByTestId("edit-category").innerText()).includes("Pets"), `the replacement is picked (${await page.getByTestId("edit-category").innerText()})`);
+    await page.keyboard.press("Escape");
+    await page.getByTestId("sheet").waitFor({ state: "detached" });
+    await page.locator("[data-testid=rule-item]", { hasText: "Pets" }).first().waitFor();
+    const afterEdits = await api("categories");
+    assert(!afterEdits.some((c) => c.id === "hobbies") && afterEdits.find((c) => c.id === "general-merchandise.pet")?.name === "Pets", "Hobbies is gone, Pet is Pets");
+    const petTxn = (await api("transactions")).find((t) => String(t.id) === petId);
+    assert(petTxn?.categoryId === "general-merchandise.pet", "the transaction in Pet is still there, as Pets");
+    await page.getByTestId("report-spending-by-category").click();
+    await page.getByTestId("ranked-row").first().waitFor();
+
     // 13. Log out: the session ends, and the copy of the data on this device is gone.
     await page.getByTestId("logout").click();
     await page.getByTestId("logged-out").waitFor();
