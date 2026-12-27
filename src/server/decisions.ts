@@ -14,7 +14,8 @@ export type DecisionAction =
   | "category_create"
   | "category_rename"
   | "category_delete"
-  | "backend_recategorize";
+  | "backend_recategorize"
+  | "backend_rename";
 
 export interface DecisionEvent {
   actor: string;
@@ -119,12 +120,16 @@ export function eventToJson(r: EventRow): Record<string, unknown> {
   };
 }
 
-/** Writes every event after `afterId` as JSON lines, oldest first, in batches. */
+/**
+ * Writes every decision after `afterId` as JSON lines, oldest first, in batches: what people
+ * decided, here or in the backend. The system's own entries (`system:*`: the migration's
+ * snapshots, the seeded taxonomy, categories made for unknown backend names) are left out.
+ */
 export async function exportJsonl(db: Db, afterId: number, out: Writable): Promise<number> {
   let last = afterId;
   let count = 0;
   for (;;) {
-    const res = await db.query<EventRow>("SELECT * FROM decision_event WHERE id > $1 ORDER BY id LIMIT 1000", [last]);
+    const res = await db.query<EventRow>("SELECT * FROM decision_event WHERE id > $1 AND actor NOT LIKE 'system:%' ORDER BY id LIMIT 1000", [last]);
     if (res.rows.length === 0) break;
     const chunk = res.rows.map((r) => JSON.stringify(eventToJson(r))).join("\n") + "\n";
     if (!out.write(chunk)) await new Promise((resolve) => out.once("drain", resolve));

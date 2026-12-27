@@ -1,183 +1,247 @@
-# Prototype: categories as a projection of imports and a decision log
+# Categories, merchants and gifts as a projection
 
-Status: prototype on branch `t3/event-sourced-categories`, stacked on #68. Not proposed for merge as is.
+A transaction's category, merchant and gift, and the category tree itself, are not stored as
+decided. They are projected from two inputs, each with exactly one writer:
 
-## The model
+- **imports** (`txn_import`): what the backend reports, written only by sync;
+- **the decision log** (`decision_event`, append-only): every decision, made here or in the
+  backend.
 
-Two inputs, each with one writer, and one derived state written only by the materializer:
+Everything else is derived, and written only by the materializer. A sync and a rename, a delete
+or a pick can commit in any order, or interleave, and end in the same state. No lock is needed.
 
 ```mermaid
 flowchart LR
   subgraph backend[Firefly / Plaid]
     FF[(ledger)]
   end
-  subgraph inputs[Inputs]
-    IMP["imports<br/>txn backend columns:<br/>amount, date, description, merchant,<br/>plaid_*, backend_category (+ from_plaid),<br/>rules_input_at, input_xid, replaces_txn_id"]
-    LOG["decision_event (append-only)<br/>category_create / rename / delete / snapshot<br/>recategorize (pick) · rule_create / update / delete<br/>rule_backfill (per txn) · backend_recategorize"]
+  subgraph inputs[Inputs: one writer each]
+    IMP["txn_import (sync)<br/>what the backend reports: amount, date, description,<br/>backend_category (+ from_plaid, ours), backend_merchant,<br/>source_merchant, rules_input_at, input_xid, replaces_txn_id"]
+    LOG["decision_event (append-only)<br/>picks, renames, gifts · rule versions · backfills<br/>category create / rename / delete · backend edits<br/>migrated_state (014's snapshot of the old model)"]
   end
   subgraph derived[Derived: written only by the materializer]
+    DER["txn_derived<br/>category, merchant, gift + provenance"]
     CAT["category, category_alias"]
-    TXC["txn.category_id, category_provenance"]
-    PS["projection_state<br/>(snapshot + folded catalog)"]
+    PS["projection_state<br/>(snapshot, folded catalog)"]
   end
-  WB["category_writeback<br/>(what we wrote, recorded before the PUT)"]
-  VIEW["category_writeback_pending (view)<br/>= derived name ≠ backend's"]
+  VIEW["txn (view) = import ⋈ derived<br/>what every reader reads"]
+  WB["writeback<br/>(what we wrote, recorded before the PUT)"]
+  PEND["category_ / merchant_writeback_pending (views)<br/>derived ≠ what the backend has"]
 
   FF -- "listChanges" --> SYNC[sync]
-  SYNC -- "upsert raw facts" --> IMP
-  SYNC -- "a non-echo category change<br/>(timestamped with backend updated_at)" --> LOG
-  WB -. "echo check" .-> SYNC
-  USER[user actions:<br/>pick, create, rename, delete, rules] --> LOG
-  LOG --> MAT["materialize()<br/>fold(log) + project(import, decisions, catalog)<br/>only what changed since the last snapshot"]
-  IMP --> MAT
-  MAT --> CAT & TXC & PS
-  TXC --> VIEW
-  CAT --> VIEW
-  WB --> VIEW
-  VIEW --> REC["reconciler (pushDirty)"]
+  SYNC -- "upsert" --> IMP
+  SYNC -- "a change made there, not our echo<br/>(dated by the backend's updated_at)" --> LOG
+  WB -. "echo?" .-> SYNC
+  USER["people: pick, rename, gift,<br/>rules, create / rename / delete"] --> LOG
+  IMP -- "NOTIFY on commit" --> MAT
+  LOG -- "NOTIFY on commit" --> MAT
+  MAT["materialize()<br/>fold(log) + project(import, decisions, catalog)<br/>only what changed since the last snapshot"]
+  MAT --> DER & CAT & PS
+  IMP --> VIEW
+  DER --> VIEW
+  VIEW --> PEND
+  WB --> PEND
+  PEND --> REC["reconciler (pushDirty)"]
   REC -- "record, then PUT" --> WB
-  REC -- "setCategory" --> FF
+  REC -- "setCategory / setMerchant" --> FF
 ```
 
-- **Imports**: sync upserts what the backend reports into `txn`'s backend columns. It looks up no
-  category. `backend_category` now only ever holds what the backend reported, never what we wrote.
-- **Log**: `decision_event`, which before this was audit-only, is now read back. It gains `payload`,
-  `effective_at` and `xid`, plus actions for the catalog and for backend edits. Sync appends
-  `backend_recategorize` when the backend's category changed and the change isn't the echo of a
-  write we recorded in `category_writeback`.
-- **Fold** (`src/server/projection/catalog.ts`, pure): the log becomes the category tree, the
-  former names (aliases plus deleted categories' names, newest claim wins), `replacedBy`, and
-  every rule's versions with their times. An event the current catalog can't apply as written
-  (a create of a live name, a rename onto one) is skipped deterministically.
-- **Projection** (`src/server/projection/project.ts`, pure), in order:
-  1. The newest explicit decision: a pick here (`manual`) or a backend edit (`backend`), newest by
-     effective time.
-  2. A backfill newer than the transaction's last rule-input change.
-  3. A non-Plaid backend label.
-  4. The newest matching rule *as it stood at `rules_input_at`*.
-  5. Plaid's category.
+## The inputs
 
-  Every id resolves through `replacedBy` and every name through the former names at projection
-  time. A decision that resolves to nothing (its category was deleted with no replacement) falls
-  through to the next step.
-- **Materializer** (`src/server/projection/materialize.ts`): `inTransaction` calls it after every
-  commit, so writers read their own writes. A run takes a snapshot and diffs it against the last
-  run's with `pg_visible_in_snapshot` on the writers' `xid8`. A transaction that took a lower id
-  but committed later is therefore not missed (tested), with no gap-prone id cursor. It re-projects:
-  - transactions with new decisions;
-  - transactions with new or changed imports;
-  - posted transactions that replaced either of those;
-  - transactions touched by the catalog diff: ids or names that now resolve elsewhere, and imports
-    whose `rules_input_at` is on or after a new rule version.
+**Imports.** Sync upserts what the backend reports and decides nothing. It keeps three facts it
+used to throw away: whether the backend's category is the one its importer derived from Plaid's
+(`backend_category_from_plaid`), whether it is one we wrote (`backend_category_ours`), and the
+backend's own merchant with our echoes left out (`source_merchant`, what merchant rules match).
+`rules_input_at` is when what rules look at last changed (import; a new description, amount,
+account, date or type; a merchant or category change made in the backend). `replaces_txn_id`
+links a posted transaction to its pending authorization.
 
-  Only the materializer's own runs are serialized, by an advisory lock. Sync and user actions
-  never wait on it or on each other. That makes #68's lock unnecessary: a delete or rename racing
-  a sync gives the same state in every commit order, including a delete committed inside the
-  sync's open transaction (tested).
-- **Write-back** is a reconciler over a view. It writes a transaction's category when the category
-  was chosen here (`manual` or `rule:N`) and its name differs from what the backend has, or from
-  what we last wrote successfully and haven't seen back yet. The write is recorded before the PUT,
-  so a sync that sees it come back knows it for an echo. `backend_dirty` is gone: it's that view.
+**The log.** Every decision is an event, read back by the projection:
 
-### Rule semantics: same as today
+| Decision | Action | Written by |
+| --- | --- | --- |
+| A pick here | `recategorize` (`manual`) | the API |
+| A merchant renamed here | `rename`, or `recategorize` with `payload.merchant` | the API |
+| A gift marked or unmarked | `gift`, `ungift` | the API |
+| A rule saved or deleted | `rule_create`, `rule_update`, `rule_delete` | the API |
+| A rule applied to the past | `rule_backfill` (`payload`: what it set), `gift` with a rule | the API |
+| A category created, renamed, deleted | `category_create`, `category_rename`, `category_delete` | the API, seeding, the materializer |
+| A category or merchant changed in the backend | `backend_recategorize`, `backend_rename` | sync |
+| The old model's state | `migrated_state` (one per transaction), `category_snapshot` | migration 014 |
+
+A decision made in the backend is dated by the backend's `updated_at` (`effective_at`), clamped
+to between when sync last saw the transaction and now. Times compare at microsecond precision.
+
+**Echoes.** The reconciler records every write in `writeback` before it sends it. When sync sees
+a category or merchant come back that matches a write it has not seen back yet, it is our own
+echo: it records it as seen, and logs nothing.
+
+## The projection
+
+`project(import, decisions, catalog)` is pure (`src/server/projection/project.ts`), and so is
+`foldCatalog(log)` (`catalog.ts`). Each field is the newest decision in force, falling back to
+the rules and then to what the backend reports:
+
+**Merchant** (first: category and gift rules match on it)
+
+1. The newest of: a rename here (`manual`), a change in the backend (`edited`), a backfill of a
+   merchant rule (`rule:<id>`, never over `manual`).
+2. The newest merchant rule as it stood at `rules_input_at`, matching the transaction as the
+   backend has it (never a transfer).
+3. The backend's merchant (`backend`).
+
+**Category**
+
+1. The newest explicit decision: a pick here (`manual`) or a change in the backend (`backend`).
+2. A backfill (`rule:<id>`) newer than the last change of the rule inputs.
+3. The backend's own category, if it is neither Plaid's nor ours (`backend`).
+4. The newest matching category rule as it stood when the rule inputs last changed:
+   `rules_input_at`, or a newer merchant decision.
+5. Plaid's category, mapped onto the tree (`plaid`).
+
+**Gift**
+
+1. The newest mark or unmark by hand (`manual`, `manual:off`).
+2. A gift rule's mark, from a backfill or from the newest gift rule matching at
+   `rules_input_at`. It holds until the rule is saved again in a version that no longer
+   matches. Deleting the rule keeps it.
+3. For a posted transaction, the gift of the pending one it replaces, however it was marked.
+
+A posted transaction also inherits its pending one's category picks and backfills.
+
+Categories resolve through deletions (`replacedBy`) and backend names through renames and
+deletions (former names) at projection time, which is what makes the order of commits
+irrelevant. A decision whose category resolves to nothing falls through to the next step.
+
+### Rule semantics: as before
 
 A rule change does **not** re-categorize transactions it already reached. Rules apply as they
-stood when a transaction's rule inputs last changed (`rules_input_at`: import, new description,
-amount, account, date or merchant, or a change of the backend's label). To reach older ones you
-backfill, and a backfill is logged per transaction as `rule_backfill`, as before.
+stood when a transaction's rule inputs last changed, and reaching older ones takes a backfill,
+which is logged per transaction. Defining this by time keeps it a pure function of the inputs,
+so a rebuild gives the incremental result. The UI's "apply to past" switch exists for exactly
+this choice.
 
-I kept this because the alternative (always apply the current rules) silently rewrites history
-whenever a rule is edited, and the UI's "apply to past" switch exists for that choice. Defining
-it by time keeps it a pure function of the data, so a full rebuild agrees with the incremental
-result. The cost is that the projection needs each rule's version history, which the log
-already has.
+### Decisions taken
 
-Small deviations from today, all deliberate:
+- **The newest decision wins** between here and the backend, for categories and merchants. A
+  backfill no longer overrides a backend edit made after it.
+- **Firefly edits are in the log** (`backend_recategorize`, `backend_rename`), not just on the
+  import row. That keeps an audit trail, and gives the ML export the backend's decisions too.
+- **Implicit categories give way.** A name the backend uses that nothing knows still becomes a
+  top-level category, logged by the materializer as `system:backend`. If a person then creates
+  a category with that name, or renames one to it, the implicit one is archived and replaced by
+  theirs. That makes "sync brings an unknown name" racing "someone renames a category to it"
+  end the same in every order (tested). Only a category nobody has renamed and that has no
+  subcategories gives way.
 
-- A backfill no longer overrides a backend edit that is *newer* than it. Newest wins.
-- A rule-set category whose inputs change and which no rule matches any more falls back to
+### Behaviour changes from before
+
+- A backfill no longer overrides a backend edit newer than it. Neither does a pending local
+  merchant rename: before, a merchant waiting to be written always beat the backend's.
+- A rule-set category whose inputs change, with no rule matching any more, falls back to
   Plaid's category instead of keeping the stale rule category.
-- Deleting a category logs one `category_delete` decision, not one per transaction moved.
-  `rewriting` and `moved` are counts, not writes.
+- A gift rule's mark is looked at again when the transaction's inputs change. Before, a mark,
+  once made, stayed until the rule was edited. A posted transaction still keeps its pending
+  one's mark.
+- Unmarking gifts because a gift rule was edited is derived. No more `ungift` events are
+  logged for it; the count is still returned.
+- Deleting a category logs one `category_delete`, not one event per transaction moved.
+- `backend_category` and `backend_merchant` only ever hold what the backend reported, so after
+  a write-back they update at the next sync.
+- Merchant rules match the backend's own merchant, ignoring echoes. Before, after a write-back
+  they matched the name we had written.
+- The decision export leaves out the system's entries (`system:*`).
 
-## What worked
+## The materializer
 
-- **Order independence came cheaply.** Resolving at projection time instead of at write time
-  removed the race entirely; nothing needed a lock. The interleaved test is exactly #68's bug,
-  and it passes.
-- **Newest-wins between a pick and a backend edit is easy once both are timestamped decisions.**
-  Echo detection with a recorded-before-PUT write table works, including when a failed push
-  leaves the backend edit in place and the next sync sees it late (tested).
-- **The `xid8` snapshot diff** gives incremental processing without the outbox-gap problem. It
-  costs a few lines of SQL.
-- **The existing API and PWA work unchanged.** All 211 existing tests still pass after fixture
-  updates, and smoke passes on phone, desktop and installed. 21 new tests cover the pure fold and
-  projection (12) and the DB behaviour (9). A full rebuild after a long mixed scenario (syncs,
-  picks, backfills, backend edits, rename, two deletes, a new category) changes nothing.
-- **The migration converts current state to log events**: a `category_snapshot`, plus
-  `backend_recategorize` for rows that were `backend`. Projecting it gives back the same
-  categories (tested on a small fixture).
+`src/server/projection/materialize.ts` is the only writer of `txn_derived`, `category` and
+`category_alias`.
 
-## What didn't, or is only half done
+- **Explicit.** Every writer calls it once its transaction commits (`commitAndProject`), so it
+  reads its own writes. `ProjectionService` runs it when another process commits: the inputs'
+  triggers `NOTIFY finreports_projection`, and it also runs every minute in case a notification
+  was missed. Runs are serialized by an advisory lock; queued runs for the same database are
+  shared.
+- **Incremental, without gaps.** A run takes a snapshot and diffs it against the last run's
+  with `pg_visible_in_snapshot` on the writers' `xid8`. A transaction that took a lower id but
+  committed later is not missed (tested). It re-projects the transactions with new decisions,
+  new or changed imports, posted heirs of those, and whatever the catalog diff touches.
+- **Incremental catalog.** New catalog events are folded onto the stored catalog. If one
+  committed out of id order, the whole catalog is folded again (tested).
+- **Separate output.** Derived values live in `txn_derived`, so the materializer never waits on
+  a row lock sync holds. `txn` is a view over both, so readers didn't change.
+- **Observable.** `GET /api/status` has `projection`: runs, failures, the last run's duration,
+  how much it projected and changed, and when the projection was last brought up to date (by
+  any process). Runs slower than 2 s are logged.
 
-- **Merchants and gifts are still mutable `txn` columns.** Rules match on the merchant, so the
-  projection reads the *current* merchant. Every merchant write therefore has to bump
-  `input_xid` and `rules_input_at`: a coupling to remove by moving merchants into the same model.
-- **Catalog-level work isn't incremental.** Each run refolds every catalog event (categories and
-  rule versions: hundreds) and diffs the result against the stored catalog. Transactions are
-  incremental; the catalog isn't. That's fine at this size. A snapshot plus "refold only when an
-  event arrives out of id order" would fix it.
-- **Implicit categories are order dependent.** A backend name nothing knows becomes a category,
-  as before, now logged by the materializer as a `system:backend` decision. If a sync brings an
-  unknown name "Espresso" and a rename to "Espresso" races it, the winner depends on which the
-  materializer sees first. The race test deliberately avoids this case. Options: stop
-  auto-creating and leave the transaction uncategorized with a suggestion, or let a rename absorb
-  an implicit category of the same name.
-- **Materializer latency is on the write path.** The PWA posts a pick in the background and then
-  reloads, so a slow materialize shows up as a stale list. Smoke caught exactly this: a
-  key-order bug made each run rewrite ~120 category rows. It's fixed and covered by a test, but
-  writes should stay O(changed).
-- **Calling it from `inTransaction` is implicit.** Every transaction, logins included, triggers a
-  run (cheap when nothing changed). In production, run it explicitly from the writers, or from
-  `LISTEN/NOTIFY`.
-- **Timestamps**: backend edits are dated by the backend's `updated_at` (clamped to now). That
-  can postdate the category edit itself if another field changed later, and it trusts the
-  backend's clock. Times are compared at millisecond precision.
-- **The export now includes catalog events** (seeding included). Tests and smoke filter
-  `system:*` actors. The ML consumer needs the same filter, or the export should drop them.
+### At 100,000 transactions
 
-## Open questions
+`npm run bench` (in `nix develop`). 2,000 merchants, 60 rules and 5,000 picks; one run:
 
-1. Should Firefly edits live in the log (as built, per the design) or only on the import row as
-   `category_changed_at`? The import row would keep the log purely "decisions made here" and
-   make sync write only imports, but it loses the audit history of backend edits.
-2. Should a backfill beat a newer backend edit? Today it did. Here, newest wins.
-3. How should implicit categories behave? See above.
-4. Should `decision_event`'s legacy per-txn snapshot columns stay the ML export format, or should
-   the export become a view over the log?
-5. How should the projection's output leave the database: columns on `txn` (as here, for
-   compatibility) or a separate `txn_category` table, so that sync and the materializer never
-   take row locks on the same rows?
+| Write | ms | Projected | Changed |
+| --- | ---: | ---: | ---: |
+| full rebuild | 6328 | 100000 | 0 |
+| nothing new | 25 | 0 | 0 |
+| a pick (end to end) | 33 | 1 | 1 |
+| a sync updating 1,000 imports | 296 | 1000 | 24 |
+| a sync inserting 1,000 imports | 242 | 1000 | 1000 |
+| a rule saved, not backfilled | 42 | 0 | 0 |
+| a rule saved, backfilled (48 transactions) | 1860 | 48 | 48 |
+| a rename (of a category with 10,156 transactions) | 30 | 0 | 0 |
+| a delete into another (10,156 transactions) | 1067 | 15123 | 10156 |
 
-## Estimate to productionize
+The backfill's time is in finding its candidates, which loads every transaction and matches
+them in JavaScript, as before. The projection's part is small. Incremental and rebuilt results
+are compared at the end, and are equal.
 
-About 2–3 weeks of focused work:
+## Migration 014
 
-| Work | Time |
-| --- | --- |
-| Merchants and gifts in the same model, so rules read projected inputs | 4–5 days |
-| Explicit materialize calls, a background loop or `LISTEN/NOTIFY`, metrics | 1–2 days |
-| Incremental catalog fold, projected-output table, load test at 100k txns | 2–3 days |
-| Migration dry run against a production copy, diffing old vs projected state, with a report | 2 days |
-| Decisions on the open questions, plus the export format | 1–2 days |
-| Hardening: microsecond timestamps, implicit-category policy, docs | 2 days |
+One transaction. If it fails, it rolls back and the app doesn't start.
+
+1. `txn` becomes `txn_import`; the derived columns move to `txn_derived`, and `txn` becomes the
+   view. `report_txn` is recreated over the view.
+2. Each transaction's state as the old model left it is logged as one `migrated_state`, dated
+   when it was last decided (the newest of its last sync, category change and logged decision).
+   So are the category tree, the former names and every rule's versions (`category_snapshot`).
+   Events logged before 014 (schema 1–3) are superseded by these, so the migrated projection is
+   the old state by construction. A person's choice (`manual`, `backend`, `edited`) holds for
+   good. A rule's or Plaid's holds until the transaction's inputs next change, as the old
+   `needs_rules` did.
+3. `backend_dirty` and `merchant_dirty` become the `*_writeback_pending` views.
+
+The migration test builds a database at 013 with rows in every state the old model could leave
+them in, and runs the dry run on it: no differences.
+
+**Dry run against production.** `scripts/check-event-sourced-migration.sh` takes a read-only dump
+of `finance_reports`, as the 007–010 check did, restores it into a throwaway PostgreSQL,
+migrates, projects, rebuilds, and reports what differs. It prints counts and transaction ids
+only, never what a transaction says. `npm run dry-run -- --copy` does the same on any copy.
+
+**Going back** after deploying needs a backup from before it. The old code can't read the new
+schema.
+
+## Still open
+
+- **The production dry run** needs to be run by someone who can `exec` into the database pod.
+- **Rules are in two places**: the `rule` tables, which assign ids and serve the rules list, and
+  the log, which the projection reads. They are written in the same transaction. Deriving the
+  tables from the log too would remove the duplicate.
+- **A backfill's candidate search** scans every transaction (1.9 s at 100k). It could use the
+  projection's inputs in SQL, or an index on the description key.
+- **A full rebuild** takes about 6 s at 100k transactions. That's fine for a recovery tool, but
+  it shouldn't run at startup.
 
 ## Files
 
 - `migrations/014_event_sourced_categories.sql`
-- `src/server/projection/{catalog,project,materialize}.ts`
-- Writers changed: `sync.ts` (imports and backend edits only, reconciler), `actions.ts`,
-  `categories.ts`, `category-delete.ts`, `rules.ts` (no category writes)
-- Tests: `test/fold.test.ts` (pure), `test/event-sourced.test.ts` (race in three orders,
-  newest-wins, out-of-order commit, incremental = rebuild), plus a migration test in
-  `test/migrations.test.ts`
+- `src/server/projection/`: `catalog.ts` and `project.ts` (pure), `materialize.ts`,
+  `dry-run.ts`, `time.ts`
+- Writers: `sync.ts` (imports, backend edits, the reconciler), `actions.ts`, `rules.ts`,
+  `categories.ts`, `category-delete.ts`. They only append to the log or write imports.
+- Tests:
+  - `test/fold.test.ts`: the pure fold and projection.
+  - `test/event-sourced.test.ts`: races in three orders, including an implicit category's;
+    newest-wins for categories and merchants; echoes; out-of-order commits; the catalog
+    refold; NOTIFY; and incremental against a rebuild after a long mixed scenario.
+  - `test/migrations.test.ts`: the 014 dry run on a fixture.
+  - `test/bench.test.ts`: the load test.

@@ -18,6 +18,8 @@
     "start": "node dist/server/server/main.js",
     "test": "vitest run",
     "smoke": "npm run build && node scripts/smoke.mjs",
+    "dry-run": "node dist/server/server/dry-run.js",
+    "bench": "BENCH=1 vitest run test/bench.test.ts",
     "icons": "node scripts/make-icons.mjs"
   },
   "dependencies": {

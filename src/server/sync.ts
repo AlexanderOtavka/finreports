@@ -2,7 +2,7 @@ import { merchantKey } from "../shared/merchant.js";
 import type { BackendAdapter } from "./adapters/types.js";
 import { inTransaction, type Db } from "./db.js";
 import { appendDecision } from "./decisions.js";
-import { applyRulesToPending } from "./rules.js";
+import { materialize } from "./projection/materialize.js";
 import type { TxnRow } from "./txns.js";
 import type { BackendTxn } from "./adapters/types.js";
 
@@ -12,7 +12,8 @@ export interface SyncStats {
   inserted: number;
   updated: number;
   deleted: number;
-  ruleChanges: number;
+  /** Transactions whose merchant, category or gift the projection changed. */
+  projected: number;
   pushed: number;
   pushFailed: number;
 }
@@ -30,24 +31,17 @@ interface SyncState {
   lastError: string | null;
 }
 
-/**
- * Columns the backend owns; a change to any of them (or to the backend's merchant) sends the
- * row back through the rules.
- */
-const RULE_INPUTS = ["description", "account_name", "amount"] as const;
-
-/** A change to any of these (or to the merchant or the backend's category) sends the category back through the rules. */
-const CATEGORY_RULE_INPUTS = ["description", "account_name", "amount", "date", "type"] as const;
+/** A change to any of these (or to the merchant or the backend's category) is a change of the rules' inputs. */
+const RULE_INPUTS = ["description", "account_name", "amount", "date", "type"] as const;
 
 /**
- * Keeps `txn` in step with the backend: pull changes through the adapter, upsert them, run
- * the merchant and gift rules over what is new or changed, and write locally decided
- * categories and merchants back.
+ * Keeps the imports (`txn_import`) in step with the backend: pull changes through the adapter
+ * and upsert them, then write locally decided categories and merchants back.
  *
- * For categories, sync only records what the backend reports (the imports): it looks nothing
- * up and decides nothing. The one thing it logs is a category changed in the backend by
- * someone other than us (not the echo of our own write-back): a decision, timestamped with
- * when the backend says it changed. The category itself is projected on commit.
+ * Sync only records what the backend reports: it looks nothing up and decides nothing. The one
+ * thing it logs is a category or merchant changed in the backend by someone other than us (not
+ * the echo of our own write-back): a decision, dated when the backend says it changed. Merchant,
+ * category and gift are projected once the import commits.
  */
 export class SyncService {
   private running: Promise<SyncStats> | null = null;
@@ -105,7 +99,7 @@ export class SyncService {
       const changes = await this.adapter.listChanges(state.cursor, { full });
       const stats = await inTransaction(this.db, async (client) => {
         const existing = new Map(
-          (await client.query<TxnRow>("SELECT * FROM txn WHERE backend = $1", [this.adapter.name])).rows.map((r) => [
+          (await client.query<TxnRow>("SELECT * FROM txn_import WHERE backend = $1", [this.adapter.name])).rows.map((r) => [
             r.external_id,
             r,
           ]),
@@ -120,22 +114,24 @@ export class SyncService {
         let deleted = 0;
         if (changes.removed.length > 0) {
           const res = await client.query(
-            "UPDATE txn SET deleted_at = now() WHERE backend = $1 AND external_id = ANY($2) AND deleted_at IS NULL",
+            `UPDATE txn_import SET deleted_at = now(), input_xid = pg_current_xact_id()
+             WHERE backend = $1 AND external_id = ANY($2) AND deleted_at IS NULL`,
             [this.adapter.name, changes.removed],
           );
           deleted += res.rowCount ?? 0;
         }
         if (changes.completeFrom) {
           const res = await client.query(
-            `UPDATE txn SET deleted_at = now()
+            `UPDATE txn_import SET deleted_at = now(), input_xid = pg_current_xact_id()
              WHERE backend = $1 AND date >= $2 AND deleted_at IS NULL AND NOT (external_id = ANY($3))`,
             [this.adapter.name, changes.completeFrom, changes.txns.map((t) => t.externalId)],
           );
           deleted += res.rowCount ?? 0;
         }
-        const ruleChanges = await applyRulesToPending(client);
-        return { inserted, updated, deleted, ruleChanges };
+        return { inserted, updated, deleted };
       });
+      // What was imported gets its merchant, category and gift before anything is written back.
+      const projected = (await materialize(this.db)).changed;
       await this.saveState({
         cursor: changes.cursor,
         lastFullAt: full ? now.toISOString() : state.lastFullAt,
@@ -143,7 +139,14 @@ export class SyncService {
         lastError: null,
       });
       const pushed = await this.pushDirty();
-      const result: SyncStats = { full, received: changes.txns.length, ...stats, pushed: pushed.pushed, pushFailed: pushed.failed };
+      const result: SyncStats = {
+        full,
+        received: changes.txns.length,
+        ...stats,
+        projected,
+        pushed: pushed.pushed,
+        pushFailed: pushed.failed,
+      };
       this.log.info({ sync: result }, "sync finished");
       return result;
     } catch (err) {
@@ -182,12 +185,14 @@ export class SyncService {
 
     if (!row) {
       const replaced = b.replacesExternalId ? existing.get(b.replacesExternalId) : undefined;
+      // (A posted transaction inherits its pending one's decisions in the projection, through
+      // `replaces_txn_id`.)
       const res = await client.query<TxnRow>(
-        `INSERT INTO txn (backend, external_id, group_id, date, amount, currency, type, pending, merchant,
-           merchant_key, description, account_id, account_name, counterparty, plaid_primary, plaid_detailed,
-           backend_updated_at, backend_category, backend_category_from_plaid, replaces_txn_id,
-           needs_rules, website, latitude, longitude, notes, tags, backend_merchant)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,true,$21,$22,$23,$24,$25,$9)
+        `INSERT INTO txn_import (backend, external_id, group_id, date, amount, currency, type, pending, description,
+           account_id, account_name, counterparty, plaid_primary, plaid_detailed, backend_updated_at, backend_category,
+           backend_category_from_plaid, replaces_txn_id, website, latitude, longitude, notes, tags, backend_merchant,
+           source_merchant)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$24)
          RETURNING *`,
         [
           this.adapter.name,
@@ -198,8 +203,6 @@ export class SyncService {
           fields.currency,
           fields.type,
           fields.pending,
-          b.merchant,
-          merchantKey(b.merchant, b.description),
           fields.description,
           fields.account_id,
           fields.account_name,
@@ -215,20 +218,10 @@ export class SyncService {
           fields.longitude,
           fields.notes,
           fields.tags,
+          b.merchant,
         ],
       );
-      let inserted = res.rows[0]!;
-      // A posted transaction inherits its pending authorization's gift: marked (by hand or by a
-      // rule whose dates it may have just left), or unmarked by hand. (Its category decisions it
-      // inherits in the projection, through `replaces_txn_id`.)
-      if (replaced && replaced.gift_source !== null) {
-        const gifted = await client.query<TxnRow>("UPDATE txn SET gift_source = $2 WHERE id = $1 RETURNING *", [
-          inserted.id,
-          replaced.gift_source,
-        ]);
-        inserted = gifted.rows[0]!;
-      }
-      existing.set(b.externalId, inserted);
+      existing.set(b.externalId, res.rows[0]!);
       return "inserted";
     }
 
@@ -243,51 +236,74 @@ export class SyncService {
       return now !== was;
     });
     const categoryChanged = b.category !== row.backend_category || b.categoryFromPlaid !== row.backend_category_from_plaid;
-    // A merchant changed in the backend and not by us: someone or something there chose it
-    // (`edited`). One set here stays while its write is on the way, and once the backend has
-    // it, the backend's and ours are the same.
-    const backendRenamed = !row.merchant_dirty && b.merchant !== row.backend_merchant;
-    const merchant = backendRenamed ? b.merchant : row.merchant;
-    const merchantChanged = b.merchant !== row.backend_merchant || merchant !== row.merchant;
+    const merchantChanged = b.merchant !== row.backend_merchant;
     if (changed.length === 0 && !categoryChanged && !merchantChanged && !row.deleted_at) return "unchanged";
 
-    let writebackSeen = row.writeback_seen;
+    // When the backend says it changed, but not before we last saw it as it was, nor in the future.
+    const updatedAt = b.updatedAt ? new Date(b.updatedAt) : now;
+    const effectiveAt = new Date(Math.min(now.getTime(), Math.max(updatedAt.getTime(), new Date(row.synced_at).getTime())));
+    // The echo of one of our own writes is not a decision; anything else the backend did is.
+    const echoOf = async (field: "category" | "merchant", value: string | null, seen: number): Promise<number | undefined> => {
+      if (value === null) return undefined;
+      const res = await client.query<{ id: number | null }>(
+        "SELECT max(id) AS id FROM writeback WHERE txn_id = $1 AND field = $2 AND id > $3 AND value = $4",
+        [row.id, field, seen, value],
+      );
+      return res.rows[0]?.id ?? undefined;
+    };
+
+    let categorySeen = row.category_writeback_seen;
+    let ours = row.backend_category_ours;
+    let categoryDecided = false;
     if (categoryChanged) {
-      // The echo of our own write-back is not a decision; anything else the backend did is.
-      const echo = b.category === null || b.categoryFromPlaid
-        ? undefined
-        : (
-            await client.query<{ id: number }>(
-              "SELECT max(id) AS id FROM category_writeback WHERE txn_id = $1 AND id > $2 AND name = $3",
-              [row.id, row.writeback_seen, b.category],
-            )
-          ).rows[0]?.id ?? undefined;
-      if (echo) {
-        writebackSeen = echo;
-      } else if (!b.categoryFromPlaid || !row.backend_category_from_plaid) {
+      const echo = b.categoryFromPlaid ? undefined : await echoOf("category", b.category, row.category_writeback_seen);
+      if (echo !== undefined) {
+        categorySeen = echo;
+        ours = true;
+      } else {
+        ours = false;
         // (Plaid's category changing under the importer is no one's decision: only its label moves.)
-        const updated = b.updatedAt ? new Date(b.updatedAt) : now;
+        if (!b.categoryFromPlaid || !row.backend_category_from_plaid) {
+          await appendDecision(client, {
+            actor: `backend:${this.adapter.name}`,
+            action: "backend_recategorize",
+            txnId: row.id,
+            payload: { name: b.category, fromPlaid: b.categoryFromPlaid },
+            effectiveAt,
+          });
+          categoryDecided = true;
+        }
+      }
+    }
+
+    let merchantSeen = row.merchant_writeback_seen;
+    let source = row.source_merchant;
+    if (merchantChanged) {
+      const echo = await echoOf("merchant", b.merchant, row.merchant_writeback_seen);
+      if (echo !== undefined) {
+        merchantSeen = echo;
+      } else {
+        // Someone or something there chose it (`edited`).
+        source = b.merchant;
         await appendDecision(client, {
           actor: `backend:${this.adapter.name}`,
-          action: "backend_recategorize",
+          action: "backend_rename",
           txnId: row.id,
-          payload: { name: b.category, fromPlaid: b.categoryFromPlaid },
-          effectiveAt: updated > now ? now : updated,
+          payload: { name: b.merchant },
+          effectiveAt,
         });
       }
     }
 
     const rulesInputChanged =
-      categoryChanged || merchantChanged || changed.some((k) => (CATEGORY_RULE_INPUTS as readonly string[]).includes(k));
-    const needsRules = row.needs_rules || rulesInputChanged || changed.some((k) => (RULE_INPUTS as readonly string[]).includes(k));
+      categoryDecided || source !== row.source_merchant || changed.some((k) => (RULE_INPUTS as readonly string[]).includes(k));
     await client.query(
-      `UPDATE txn SET group_id=$2, date=$3, amount=$4, currency=$5, type=$6, pending=$7, merchant=$8,
-         merchant_key=$9, description=$10, account_id=$11, account_name=$12, counterparty=$13,
-         plaid_primary=$14, plaid_detailed=$15, backend_updated_at=$16, synced_at=now(), deleted_at=NULL,
-         needs_rules=$17, website=$18, latitude=$19, longitude=$20, notes=$21, tags=$22, backend_merchant=$23,
-         merchant_provenance=CASE WHEN $24 THEN 'edited' ELSE merchant_provenance END,
-         backend_category=$25, backend_category_from_plaid=$26, writeback_seen=$27,
-         rules_input_at=CASE WHEN $28 THEN now() ELSE rules_input_at END, input_xid=pg_current_xact_id()
+      `UPDATE txn_import SET group_id=$2, date=$3, amount=$4, currency=$5, type=$6, pending=$7, description=$8,
+         account_id=$9, account_name=$10, counterparty=$11, plaid_primary=$12, plaid_detailed=$13, backend_updated_at=$14,
+         synced_at=now(), deleted_at=NULL, website=$15, latitude=$16, longitude=$17, notes=$18, tags=$19,
+         backend_merchant=$20, source_merchant=$21, backend_category=$22, backend_category_from_plaid=$23,
+         backend_category_ours=$24, category_writeback_seen=$25, merchant_writeback_seen=$26,
+         rules_input_at=CASE WHEN $27 THEN now() ELSE rules_input_at END, input_xid=pg_current_xact_id()
        WHERE id=$1`,
       [
         row.id,
@@ -297,8 +313,6 @@ export class SyncService {
         fields.currency,
         fields.type,
         fields.pending,
-        merchant,
-        merchantKey(merchant, b.description),
         fields.description,
         fields.account_id,
         fields.account_name,
@@ -306,17 +320,18 @@ export class SyncService {
         fields.plaid_primary,
         fields.plaid_detailed,
         fields.backend_updated_at,
-        needsRules,
         fields.website,
         fields.latitude,
         fields.longitude,
         fields.notes,
         fields.tags,
         b.merchant,
-        backendRenamed,
+        source,
         b.category,
         b.categoryFromPlaid,
-        writebackSeen,
+        ours,
+        categorySeen,
+        merchantSeen,
         rulesInputChanged,
       ],
     );
@@ -339,46 +354,30 @@ export class SyncService {
   private async pushOnce(): Promise<{ pushed: number; failed: number }> {
     let pushed = 0;
     let failed = 0;
-    const merchants = await this.db.query<{ id: number; external_id: string; merchant: string }>(
-      `SELECT id, external_id, merchant FROM txn
-       WHERE merchant_dirty AND backend = $1 AND deleted_at IS NULL AND merchant IS NOT NULL
-       ORDER BY id LIMIT 1000`,
-      [this.adapter.name],
-    );
-    for (const row of merchants.rows) {
-      try {
-        await this.adapter.setMerchant(row.external_id, row.merchant);
-        await this.db.query("UPDATE txn SET backend_merchant = $2 WHERE id = $1 AND merchant = $2", [
-          row.id,
-          row.merchant,
-        ]);
-        pushed += 1;
-      } catch (err) {
-        failed += 1;
-        this.log.warn({ txn: row.id, err: (err as Error).message }, "merchant write-through failed; will retry");
-      }
-    }
     // The reconciler: what the projection says against what the backend has (or what we last
-    // wrote and it has not reported back yet). The write is recorded before it is sent, so a
+    // wrote and it has not reported back yet). Each write is recorded before it is sent, so a
     // sync that sees it come back knows it for our own.
-    const res = await this.db.query<{ txn_id: number; external_id: string; name: string }>(
-      "SELECT txn_id, external_id, name FROM category_writeback_pending WHERE backend = $1 ORDER BY txn_id LIMIT 1000",
-      [this.adapter.name],
-    );
-    for (const row of res.rows) {
-      const write = await this.db.query<{ id: number }>(
-        "INSERT INTO category_writeback (txn_id, name) VALUES ($1, $2) RETURNING id",
-        [row.txn_id, row.name],
+    for (const field of ["merchant", "category"] as const) {
+      const res = await this.db.query<{ txn_id: number; external_id: string; name: string }>(
+        `SELECT txn_id, external_id, name FROM ${field}_writeback_pending WHERE backend = $1 ORDER BY txn_id LIMIT 1000`,
+        [this.adapter.name],
       );
-      const id = write.rows[0]!.id;
-      try {
-        await this.adapter.setCategory(row.external_id, row.name);
-        await this.db.query("UPDATE category_writeback SET status = 'done' WHERE id = $1", [id]);
-        pushed += 1;
-      } catch (err) {
-        await this.db.query("UPDATE category_writeback SET status = 'failed' WHERE id = $1", [id]);
-        failed += 1;
-        this.log.warn({ txn: row.txn_id, err: (err as Error).message }, "category write-through failed; will retry");
+      for (const row of res.rows) {
+        const write = await this.db.query<{ id: number }>(
+          "INSERT INTO writeback (txn_id, field, value) VALUES ($1, $2, $3) RETURNING id",
+          [row.txn_id, field, row.name],
+        );
+        const id = write.rows[0]!.id;
+        try {
+          if (field === "merchant") await this.adapter.setMerchant(row.external_id, row.name);
+          else await this.adapter.setCategory(row.external_id, row.name);
+          await this.db.query("UPDATE writeback SET status = 'done' WHERE id = $1", [id]);
+          pushed += 1;
+        } catch (err) {
+          await this.db.query("UPDATE writeback SET status = 'failed' WHERE id = $1", [id]);
+          failed += 1;
+          this.log.warn({ txn: row.txn_id, err: (err as Error).message }, `${field} write-through failed; will retry`);
+        }
       }
     }
     return { pushed, failed };

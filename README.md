@@ -57,8 +57,8 @@ old name keeps mapping to it (the ledger, or its own rules, may still use it), s
 back as a new category. Deleting one (a top-level one takes its subcategories with it) asks
 where what is in it goes: another category, or nowhere (uncategorized). Its transactions move
 there, its rules set that one instead (one that only set it, with nowhere to go, is deleted), and
-from then on what Plaid or the ledger would have put in it goes there too. Every transaction
-moved is in the decision log (`category_delete`). Once something changed, "Apply to" offers
+from then on what Plaid or the ledger would have put in it goes there too. The delete is one
+decision in the log (`category_delete`); the transactions follow it when projected. Once something changed, "Apply to" offers
 this one, every one from the merchant, or every one with the same statement (a rule, with how
 many past ones it would change), and the save button says what it does. "Filter to merchant"
 narrows the chart and the list to that merchant, in place (a search for it), and "Look up" searches the web for it
@@ -141,7 +141,13 @@ OAuth setup in Firefly and Plaid and what to check when login fails.
   cursor, set a transaction's category, and set its merchant (Firefly's payee: the
   destination account of a withdrawal, the source of a deposit).
 - **Database** (`migrations/`, plain SQL, applied at startup):
-  - `txn`: normalized mirror of the backend's transactions, one row per split, with the
+  - Categories, merchants and gifts are a **projection** of two inputs, each with one writer
+    (see [docs/event-sourced-categories.md](docs/event-sourced-categories.md)): the imports
+    (`txn_import`, written only by sync: what the backend reports) and the decision log
+    (`decision_event`, appended by every decision, here or in the backend). The materializer
+    (`src/server/projection/`) is the only writer of what is derived from them: `txn_derived`,
+    `category` and `category_alias`.
+  - `txn`: a view of each import with what was derived from it, one row per split, with the
     category's **provenance**: `plaid` (the importer's guess from Plaid), `backend` (someone
     or something in the ledger chose it), `rule:<id>` or `manual`, null when there is no
     category (also when the ledger's maps to none of ours). Also the
@@ -152,14 +158,28 @@ OAuth setup in Firefly and Plaid and what to check when login fails.
   - `category`: the tree (two levels), seeded from Plaid's primary/detailed taxonomy. Firefly's
     categories are flat, so the tree lives here; top-level names are the names the Plaid
     connector writes, so Firefly's categories map back by name.
-  - `rule` + `rule_version`: rules as JSON (`src/shared/rules.ts`), every version kept.
-  - `decision_event`: append-only (triggers refuse UPDATE, DELETE and TRUNCATE).
+  - `rule` + `rule_version`: rules as JSON (`src/shared/rules.ts`), every version kept (and in
+    the log, which the projection reads).
+  - `decision_event`: append-only (triggers refuse UPDATE, DELETE and TRUNCATE). Every pick,
+    rename, gift, rule change, backfill and category change made here, every category or
+    merchant change made in the backend (dated when the backend says it was made), and the
+    system's own entries (`system:*`: the seeded taxonomy, categories made for names the
+    backend invented, migration 014's snapshot of the state before it). The export
+    (`/api/decision-events.jsonl`) leaves the system's out.
   - `report_txn`: the transactions with their category's place in the tree and their
     spending, for the server's own queries (the reports compute the same in the browser).
 - **Sync loop** (`src/server/sync.ts`): every `SYNC_INTERVAL_SECONDS`, pull changes through
-  the adapter into `txn`, run the rules over new and changed transactions, and write locally
-  decided merchants and categories back through the adapter. A failed write stays queued (`backend_dirty`)
-  and is retried. A full listing every `FULL_SYNC_INTERVAL_HOURS` notices deletions.
+  the adapter into `txn_import`, and log a category or merchant changed in the backend (but not
+  the echo of our own write) as a decision. Once that commits, the materializer projects what
+  changed, and the reconciler writes locally decided merchants and categories back through the
+  adapter: whatever the projection says that the backend does not have
+  (`category_writeback_pending`, `merchant_writeback_pending`). Each write is recorded first
+  (`writeback`), so that sync knows it when it comes back; a failed one stays pending and is
+  retried. A full listing every `FULL_SYNC_INTERVAL_HOURS` notices deletions.
+- **Materializer** (`src/server/projection/materialize.ts`): every writer brings the projection
+  up to date once it commits, re-projecting only what changed, and a listener does the same for
+  what another replica commits (`LISTEN finreports_projection`). `GET /api/status` says how its
+  runs went.
 - **Web app** (`src/web/`): Vite + React + ECharts, built into `dist/web` and served by the
   same Fastify server under `/reports/`. It loads every transaction once (`/api/transactions`,
   gzipped) and runs the reports itself, so a new report, range, set of accounts or drill path
@@ -197,8 +217,12 @@ OAuth setup in Firefly and Plaid and what to check when login fails.
 - The merchant key is the backend's cleaned merchant name, or the raw description stripped of
   processor prefixes, store numbers and city (`src/shared/merchant.ts`), so that
   `SQ *SUDS WASH AND FOLD 8832 BROOKLYN NY` and `… 1041 …` are one merchant.
-- Rules never change a `manual` category. After a sync they also leave `backend` categories
-  alone; an explicit backfill, which a person asks for, does not. The newest matching rule wins.
+- Rules never change a `manual` category, and leave a `backend` one alone; an explicit
+  backfill, which a person asks for, does not (unless the backend's change is newer: the
+  newest decision wins). The newest matching rule wins. A rule applies to a transaction as it
+  stood when the transaction's rule inputs last changed (it was imported, or its description,
+  amount, account, date, type, merchant or backend category changed): saving or editing a rule
+  reaches older transactions only by a backfill.
 - Rules are data, so richer predicates are added in `src/shared/rules.ts` (schema + evaluator):
   `merchant`, `description`, `descriptionKey`, `account` (`equals`/`contains`), `amount`
   (`min`/`max`), `date` (`from`/`to`, inclusive), and `all`/`any`/`not`. Schema 1 rules set a category
@@ -217,8 +241,8 @@ OAuth setup in Firefly and Plaid and what to check when login fails.
 - Merchants come first: the newest matching rule that sets a merchant sets it, then the newest
   matching rule that sets a category (looking at the merchant just set) sets that, so "Trader
   Joe's → Groceries" also reaches the imported Trader Joe's statements once a rule has named
-  them. A merchant set here is written back to the backend (`merchant_dirty`, retried like a
-  category); one later changed in the backend is that person's choice (`edited`).
+  them. A merchant set here is written back to the backend (retried like a category); one
+  changed in the backend after it is that person's choice (`edited`): the newest wins.
 - The Rules tab is one page: what still needs a rule (the rules builder's groups) on top, and
   the rules there are below, newest first (`GET /api/rules`), each with what it matches, what
   it sets, and how many transactions have their merchant or category from it now. One row of

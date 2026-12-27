@@ -2,7 +2,10 @@ import type { TxnDto } from "../shared/api.js";
 import { merchantDisplay } from "../shared/merchant.js";
 import type { RuleSubject } from "../shared/rules.js";
 
-/** A `txn` row as selected with `SELECT *`. */
+/**
+ * A `txn` row as selected with `SELECT *`: an import (`txn_import`, written only by sync) and
+ * what the projection derived from it (`txn_derived`, written only by the materializer).
+ */
 export interface TxnRow {
   id: number;
   backend: string;
@@ -13,7 +16,7 @@ export interface TxnRow {
   currency: string;
   type: "withdrawal" | "deposit" | "transfer";
   pending: boolean;
-  /** The merchant shown and matched on: the backend's, or one a rule filled in. */
+  /** Derived: the merchant shown and matched on: the backend's, a person's, or one a rule filled in. */
   merchant: string | null;
   merchant_key: string;
   description: string;
@@ -27,32 +30,34 @@ export interface TxnRow {
   longitude: number | null;
   notes: string | null;
   tags: string[];
-  /** The category name as the backend last reported it (never what we wrote). */
+  /** The category name as the backend last reported it. */
   backend_category: string | null;
   /** `backend_category` is the one the backend's importer derived from Plaid's. */
   backend_category_from_plaid: boolean;
+  /** `backend_category` is one we wrote (the echo of a write-back), not the backend's own choice. */
+  backend_category_ours: boolean;
   /** Projected (projection/): written only by the materializer. */
   category_id: string | null;
   /** `plaid`, `backend`, `manual` or `rule:<id>`; null exactly when there is no category. */
   category_provenance: string | null;
   category_set_at: Date | null;
-  needs_rules: boolean;
   /** When what rules look at last changed: rules apply as they stood then. */
   rules_input_at: Date;
   /** The pending transaction this posted one replaces. */
   replaces_txn_id: number | null;
-  /** The newest write-back the backend has been seen to have. */
-  writeback_seen: number;
+  /** The newest write-backs (`writeback.id`) the backend has been seen to have. */
+  category_writeback_seen: number;
+  merchant_writeback_seen: number;
   backend_updated_at: Date | null;
   first_seen_at: Date;
   synced_at: Date;
   deleted_at: Date | null;
   /** The merchant as the backend last reported it; null when it has none. */
   backend_merchant: string | null;
+  /** The backend's own merchant, echoes of what we wrote left out: what merchant rules match. */
+  source_merchant: string | null;
   /** `backend`, `edited`, `manual` or `rule:<id>`. */
   merchant_provenance: string;
-  /** Generated: `merchant` differs from `backend_merchant`, so the sync loop writes it through. */
-  merchant_dirty: boolean;
   /** Marked as a gift: the app keeps its merchant out of lists, charts and search. */
   gift: boolean;
   /**
@@ -95,13 +100,15 @@ function location(row: TxnRow): { lat: number; lon: number } | null {
   return row.latitude !== null && row.longitude !== null ? { lat: row.latitude, lon: row.longitude } : null;
 }
 
-export function toSubject(row: TxnRow): RuleSubject {
+type SubjectRow = Pick<TxnRow, "merchant" | "source_merchant" | "description" | "account_name" | "amount" | "date">;
+
+export function toSubject(row: SubjectRow): RuleSubject {
   return { merchant: row.merchant, description: row.description, accountName: row.account_name, amount: row.amount, date: row.date };
 }
 
 /** The transaction as the backend has it, before any rule filled in its merchant. */
-export function backendSubject(row: TxnRow): RuleSubject {
-  return { ...toSubject(row), merchant: row.backend_merchant };
+export function backendSubject(row: SubjectRow): RuleSubject {
+  return { ...toSubject(row), merchant: row.source_merchant };
 }
 
 /**

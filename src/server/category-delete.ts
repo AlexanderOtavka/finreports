@@ -1,9 +1,10 @@
 import type { DeleteCategoryResponse, UiContext } from "../shared/api.js";
 import { ruleActions, type RuleDefinition } from "../shared/rules.js";
 import { CategoryIndex, categoryUsage } from "./categories.js";
-import { inTransaction, type Db } from "./db.js";
+import type { Db } from "./db.js";
 import { appendDecision } from "./decisions.js";
 import { HttpError } from "./errors.js";
+import { commitAndProject } from "./projection/materialize.js";
 import { deleteRule, loadActiveRules, saveRule } from "./rules.js";
 
 /**
@@ -27,7 +28,7 @@ export async function deleteCategory(
   replacementId: string | null,
   ctx: { actor: string; uiContext?: UiContext },
 ): Promise<DeleteCategoryResponse> {
-  return inTransaction(db, async (client) => {
+  return commitAndProject(db, async (client) => {
     const usage = await categoryUsage(client, id);
     const gone = new Set(usage.ids);
     const categories = await CategoryIndex.load(client);

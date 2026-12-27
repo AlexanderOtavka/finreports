@@ -1,15 +1,16 @@
 import type { CategoryDto } from "../shared/api.js";
 import { detailedCategoryId, primaryCategoryId, taxonomySeed, type CategoryKind } from "../shared/taxonomy.js";
-import { inTransaction, type Db, type Queryable } from "./db.js";
+import type { Db, Queryable } from "./db.js";
 import { appendDecision } from "./decisions.js";
 import { HttpError } from "./errors.js";
+import { commitAndProject } from "./projection/materialize.js";
 
 /**
  * Logs the Plaid taxonomy's categories that the log does not have yet (a category made here or
  * renamed keeps what it was given). The materializer turns them into `category` rows.
  */
 export async function seedCategories(db: Db): Promise<number> {
-  return inTransaction(db, async (client) => {
+  return commitAndProject(db, async (client) => {
     const known = new Set(
       (
         await client.query<{ id: string }>(
@@ -142,6 +143,24 @@ export function slugify(name: string): string {
 }
 
 /**
+ * Whether a category in use other than `except` has the name. One made for a backend name
+ * nothing knew, and not touched since, does not count: a person's category takes its name and
+ * its transactions (see projection/catalog.ts).
+ */
+async function nameTaken(db: Queryable, name: string, except: string | null): Promise<boolean> {
+  const res = await db.query(
+    `SELECT 1 FROM category c
+     WHERE lower(c.name) = lower($1) AND NOT c.archived AND c.id IS DISTINCT FROM $2
+       AND NOT (
+         EXISTS (SELECT 1 FROM decision_event e WHERE e.action = 'category_create' AND e.new_category_id = c.id AND e.actor = 'system:backend')
+         AND NOT EXISTS (SELECT 1 FROM decision_event e WHERE e.action = 'category_rename' AND e.new_category_id = c.id)
+         AND NOT EXISTS (SELECT 1 FROM category k WHERE k.parent_id = c.id AND NOT k.archived))`,
+    [name, except],
+  );
+  return (res.rowCount ?? 0) > 0;
+}
+
+/**
  * Creates a category: logs it, and returns it once the projection has it. The tree is two
  * levels deep (reports drill top-level → subcategory), so a parent must itself be top-level.
  */
@@ -152,7 +171,7 @@ export async function createCategory(
 ): Promise<CategoryDto> {
   const name = input.name.trim();
   if (!name) throw new HttpError(400, "name is required");
-  const id = await inTransaction(db, async (client) => {
+  const id = await commitAndProject(db, async (client) => {
     let kind: CategoryKind = input.kind ?? "expense";
     let idBase = slugify(name);
     if (input.parentId) {
@@ -166,8 +185,7 @@ export async function createCategory(
       kind = row.kind;
       idBase = `${input.parentId}.${idBase}`;
     }
-    const existing = await client.query("SELECT 1 FROM category WHERE lower(name) = lower($1) AND NOT archived", [name]);
-    if (existing.rowCount) throw new HttpError(409, "a category with that name exists");
+    if (await nameTaken(client, name, null)) throw new HttpError(409, "a category with that name exists");
     // Ids are never reused, including ones logged and not yet materialized.
     const taken = async (candidate: string) =>
       (
@@ -194,7 +212,7 @@ export async function createCategory(
  * categorized itself (and its own rules may keep writing it), and it keeps mapping here rather
  * than coming back as a new category. What was categorized here (by a person or a rule) is
  * written to the backend again under the new name: the reconciler sees the names differ.
- * Run inside `inTransaction`, which materializes it on commit.
+ * Run inside `commitAndProject`.
  */
 export async function renameCategory(
   db: Queryable,
@@ -209,8 +227,7 @@ export async function renameCategory(
   if (!row) throw new HttpError(404, "no such category");
   const dto = (n: string): CategoryDto => ({ id: row.id, parentId: row.parent_id, name: n, kind: row.kind, sort: row.sort });
   if (name === row.name) return { category: dto(name), rewriting: 0 };
-  const taken = await db.query("SELECT 1 FROM category WHERE lower(name) = lower($1) AND NOT archived AND id <> $2", [name, id]);
-  if (taken.rowCount) throw new HttpError(409, "a category with that name exists");
+  if (await nameTaken(db, name, id)) throw new HttpError(409, "a category with that name exists");
   await appendDecision(db, { actor, action: "category_rename", newCategoryId: id, payload: { name, from: row.name } });
   const rewriting = await db.query<{ n: number }>(
     `SELECT count(*)::int AS n FROM txn

@@ -3,7 +3,7 @@ import { recategorize } from "../src/server/actions.js";
 import { SampleAdapter } from "../src/server/adapters/sample.js";
 import { CategoryIndex, createCategory, listCategories, renameCategory } from "../src/server/categories.js";
 import { deleteCategory } from "../src/server/category-delete.js";
-import { inTransaction } from "../src/server/db.js";
+import { commitAndProject } from "../src/server/projection/materialize.js";
 import { loadActiveRules, saveRule } from "../src/server/rules.js";
 import { SyncService } from "../src/server/sync.js";
 import { descriptionKeyRule, merchantKeyRule } from "../src/shared/rules.js";
@@ -28,7 +28,7 @@ describe("renaming and deleting categories", async () => {
       )
     ).rows[0]!;
   const save = (definition: Parameters<typeof saveRule>[1]["definition"]) =>
-    inTransaction(db, async (client) =>
+    commitAndProject(db, async (client) =>
       saveRule(client, { definition, applyToPast: false, actor: ACTOR, categories: await CategoryIndex.load(client) }),
     );
   const ruleTarget = async (id: number) => (await loadActiveRules(db)).find((r) => r.id === id)?.definition.then.categoryId;
@@ -41,7 +41,7 @@ describe("renaming and deleting categories", async () => {
     await sync.pushDirty();
     const rule = await save(merchantKeyRule("suds", laundry));
 
-    const result = await inTransaction(db, (client) => renameCategory(client, laundry, "Wash and fold"));
+    const result = await commitAndProject(db, (client) => renameCategory(client, laundry, "Wash and fold"));
     expect(result.category).toMatchObject({ id: laundry, name: "Wash and fold" });
     expect(result.rewriting).toBeGreaterThanOrEqual(1);
     expect(await ruleTarget(rule.id)).toBe(laundry);
@@ -67,7 +67,7 @@ describe("renaming and deleting categories", async () => {
   });
 
   it("refuses a name another category has, and frees an old name for a new category", async () => {
-    await expect(inTransaction(db, (c) => renameCategory(c, "food-and-drink.coffee", "groceries"))).rejects.toMatchObject({ statusCode: 409 });
+    await expect(commitAndProject(db, (c) => renameCategory(c, "food-and-drink.coffee", "groceries"))).rejects.toMatchObject({ statusCode: 409 });
     const made = await createCategory(db, { name: "Laundry and dry cleaning", parentId: null });
     expect((await CategoryIndex.load(db)).idForName("Laundry and dry cleaning")).toBe(made.id);
   });
