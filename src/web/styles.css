@@ -36,6 +36,9 @@
   --prov-gift: #c2185b;
   --prov-recurring: #9c6a00;
   --error: #d1433b;
+  /* A red deep enough for white text (5.5:1), in either theme. */
+  --destructive: #b8382b;
+  --destructive-hover: #9e2f24;
   /* The top bar is the page's own color now: no banner, just the name and the links. */
   --navbar: var(--bg);
   --navbar-ink: var(--text-2);
@@ -115,6 +118,8 @@
     --prov-gift: #f06292;
     --prov-recurring: #f2c14e;
     --error: #ec7a6f;
+    --destructive: #b8382b;
+    --destructive-hover: #9e2f24;
     --shadow: 0 1px 2px rgb(0 0 0 / 30%);
     --shadow-pop: 0 10px 32px rgb(0 0 0 / 55%), 0 0 0 1px rgb(255 255 255 / 6%);
     --ring: 0 0 0 3px rgb(79 127 230 / 30%);
@@ -3149,14 +3154,13 @@ h2.ts-title-merchant {
 .ts-new-category .ts-actions {
   margin-top: 1.2rem;
 }
-/* Deep enough a red for white text (5.5:1), in either theme. */
 .btn-primary.ts-destructive {
-  background: #b8382b;
-  border-color: #9e2f24;
-  color: #fff;
+  background: var(--destructive);
+  border-color: var(--destructive-hover);
+  color: var(--on-fill);
 }
 .btn-primary.ts-destructive:hover:not(:disabled) {
-  background: #9e2f24;
+  background: var(--destructive-hover);
 }
 .ts-page .browse-all {
   display: flex;
