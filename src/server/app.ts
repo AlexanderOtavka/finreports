@@ -12,7 +12,8 @@ import { recategorize, suggestions } from "./actions.js";
 import type { BackendAdapter } from "./adapters/types.js";
 import { registerAuth } from "./auth.js";
 import { rulesBuilder } from "./builder.js";
-import { CategoryIndex, createCategory, listCategories } from "./categories.js";
+import { CategoryIndex, categoryUsage, createCategory, listCategories, lockCategories, renameCategory } from "./categories.js";
+import { deleteCategory } from "./category-delete.js";
 import type { Config } from "./config.js";
 import { appRoot, inTransaction, type Db } from "./db.js";
 import { exportJsonl } from "./decisions.js";
@@ -48,7 +49,17 @@ const recategorizeBody = z
   .refine((b) => b.categoryId !== undefined || b.merchant !== undefined || b.gift !== undefined || b.rule !== undefined, "nothing to change");
 const ruleBody = z.object({ definition: z.unknown(), applyToPast: z.boolean().default(false), uiContext }).strict();
 const previewBody = z.object({ definition: z.unknown(), excludeTxnId: z.number().int().optional() }).strict();
-const categoryBody = z.object({ name: z.string().min(1).max(80), parentId: z.string().max(200).nullable().default(null) }).strict();
+const categoryBody = z
+  .object({
+    name: z.string().min(1).max(80),
+    parentId: z.string().max(200).nullable().default(null),
+    // A subcategory takes its parent's kind; only a new top-level category picks one.
+    kind: z.enum(["expense", "income", "transfer"]).optional(),
+  })
+  .strict();
+
+const renameBody = z.object({ name: z.string().min(1).max(80) }).strict();
+const deleteCategoryBody = z.object({ replacementId: z.string().min(1).max(200).nullable(), uiContext }).strict();
 
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const res = schema.safeParse(value);
@@ -158,6 +169,27 @@ export async function buildApp({ config, db, adapter, sync, places: given }: App
     return reply.code(201).send(await createCategory(db, body));
   });
 
+  // A new name: the rules and transactions follow (by id); the backend gets the new name on
+  // what was categorized here, and the old name keeps mapping here.
+  app.patch<{ Params: { id: string } }>(`${BASE}/api/categories/:id`, async (req) => {
+    const body = parse(renameBody, req.body);
+    const result = await inTransaction(db, (client) => renameCategory(client, req.params.id, body.name));
+    if (result.rewriting > 0) void sync.pushDirty().catch((err) => req.log.warn({ err: (err as Error).message }, "write-through failed"));
+    return result;
+  });
+
+  // What deleting a category would move: its transactions and its rules.
+  app.get<{ Params: { id: string } }>(`${BASE}/api/categories/:id/usage`, async (req) => categoryUsage(db, req.params.id));
+
+  // Deletes a category (and its subcategories), sending its transactions, its rules and what
+  // would come to it later to the replacement, or to none.
+  app.post<{ Params: { id: string } }>(`${BASE}/api/categories/:id/delete`, async (req) => {
+    const body = parse(deleteCategoryBody, req.body);
+    const result = await deleteCategory(db, req.params.id, body.replacementId, { actor: actor(req), uiContext: body.uiContext });
+    if (result.moved > 0) void sync.pushDirty().catch((err) => req.log.warn({ err: (err as Error).message }, "write-through failed"));
+    return result;
+  });
+
   app.get<{ Params: { id: string } }>(`${BASE}/api/transactions/:id`, async (req) => {
     const res = await db.query("SELECT * FROM txn WHERE id = $1", [Number(req.params.id) || 0]);
     if (!res.rows[0]) throw new HttpError(404, "no such transaction");
@@ -221,6 +253,7 @@ export async function buildApp({ config, db, adapter, sync, places: given }: App
   app.post(`${BASE}/api/rules`, async (req, reply) => {
     const body = parse(ruleBody, req.body);
     const result = await inTransaction(db, async (client) => {
+      await lockCategories(client, "shared");
       const categories = await CategoryIndex.load(client);
       return saveRule(client, {
         definition: parseDefinition(body.definition, categories),
@@ -237,6 +270,7 @@ export async function buildApp({ config, db, adapter, sync, places: given }: App
   app.put<{ Params: { id: string } }>(`${BASE}/api/rules/:id`, async (req) => {
     const body = parse(ruleBody, req.body);
     const result = await inTransaction(db, async (client) => {
+      await lockCategories(client, "shared");
       const categories = await CategoryIndex.load(client);
       return saveRule(client, {
         ruleId: Number(req.params.id) || 0,
