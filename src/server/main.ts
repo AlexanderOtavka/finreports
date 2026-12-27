@@ -4,6 +4,7 @@ import { buildApp } from "./app.js";
 import { seedCategories } from "./categories.js";
 import { loadConfig } from "./config.js";
 import { createPool, migrate } from "./db.js";
+import { ProjectionService } from "./projection/materialize.js";
 import { SyncService } from "./sync.js";
 
 async function main(): Promise<void> {
@@ -24,6 +25,9 @@ async function main(): Promise<void> {
     intervalMs: config.sync.intervalMs,
     fullIntervalMs: config.sync.fullIntervalMs,
   });
+  // Brings the projection up to date with what another replica commits (this one's writers
+  // do it themselves).
+  const projection = new ProjectionService(db, log);
   const app = await buildApp({ config, db, adapter, sync });
   appLog = app.log;
 
@@ -33,11 +37,13 @@ async function main(): Promise<void> {
   if (applied.length) app.log.info({ applied }, "migrations applied");
 
   await app.listen({ port: config.port, host: config.host });
+  await projection.start();
   if (config.sync.enabled) sync.start();
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, "shutting down");
     await sync.stop();
+    await projection.stop();
     await app.close();
     await db.end();
     process.exit(0);

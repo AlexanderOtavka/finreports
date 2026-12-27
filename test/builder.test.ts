@@ -118,7 +118,7 @@ describe("rules builder (sample backend)", async () => {
     expect(writes.rows[0]!.n).toBe(tj.size);
 
     // The next sync brings the backend's (now the same) merchant and category back: no change.
-    expect(await sync.run()).toMatchObject({ ruleChanges: 0, pushed: 0 });
+    expect(await sync.run()).toMatchObject({ projected: 0, pushed: 0 });
     const after = await builder();
     expect(group(after, "trader joes")).toBeUndefined();
     expect(after.totals.deficient).toBe(before.totals.deficient - tj.size);
@@ -127,8 +127,10 @@ describe("rules builder (sample backend)", async () => {
     const events = (await app.inject({ method: "GET", url: "/reports/api/decision-events.jsonl", headers: { host: "localhost" } })).body
       .trim()
       .split("\n")
-      .map((l) => JSON.parse(l) as Record<string, unknown>);
-    expect(events[0]).toMatchObject({ action: "rule_create", newMerchant: "Trader Joe's", newCategoryId: "food-and-drink.groceries", schemaVersion: 3 });
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      // Not the taxonomy seeding: the decisions made here.
+      .filter((e) => !String(e.actor).startsWith("system:"));
+    expect(events[0]).toMatchObject({ action: "rule_create", newMerchant: "Trader Joe's", newCategoryId: "food-and-drink.groceries", schemaVersion: 4 });
     const backfills = events.filter((e) => e.action === "rule_backfill");
     expect(backfills).toHaveLength(tj.size);
     expect(backfills.every((e) => e.oldMerchant === null && e.newMerchant === "Trader Joe's" && e.oldCategoryId === null)).toBe(true);
@@ -138,8 +140,8 @@ describe("rules builder (sample backend)", async () => {
   it("keeps applying to new matches", async () => {
     // A statement line imported later, with the same description.
     await db.query(
-      `INSERT INTO txn (backend, external_id, date, amount, type, merchant_key, description, account_id, account_name)
-       VALUES ('sample', 'late-import', '2025-01-02', -42.1, 'withdrawal', 'trader joes', 'TRADER JOE''S #558', 'cap1', 'Capital One Card ••0442')`,
+      `INSERT INTO txn_import (backend, external_id, date, amount, type, description, account_id, account_name)
+       VALUES ('sample', 'late-import', '2025-01-02', -42.1, 'withdrawal', 'TRADER JOE''S #558', 'cap1', 'Capital One Card ••0442')`,
     );
     await sync.run();
     const row = await db.query("SELECT merchant, category_id FROM txn WHERE external_id = 'late-import'");
@@ -215,7 +217,7 @@ describe("rules builder (sample backend)", async () => {
       await sync.pushDirty();
       const written = await db.query<{ n: number }>("SELECT count(*)::int AS n FROM sample_backend_write WHERE merchant_name = 'Blue Bottle'");
       expect(written.rows[0]!.n).toBeGreaterThanOrEqual(blue.length);
-      expect(await sync.run()).toMatchObject({ ruleChanges: 0, pushed: 0 });
+      expect(await sync.run()).toMatchObject({ projected: 0, pushed: 0 });
 
       const events = (await app.inject({ method: "GET", url: "/reports/api/decision-events.jsonl", headers: { host: "localhost" } })).body
         .trim()

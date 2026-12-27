@@ -3,11 +3,11 @@ import { recategorize } from "../src/server/actions.js";
 import { SampleAdapter } from "../src/server/adapters/sample.js";
 import type { BackendAdapter, BackendTxn, ChangeSet } from "../src/server/adapters/types.js";
 import { CategoryIndex } from "../src/server/categories.js";
-import { inTransaction } from "../src/server/db.js";
+import { commitAndProject } from "../src/server/projection/materialize.js";
 import { saveRule } from "../src/server/rules.js";
 import { SyncService } from "../src/server/sync.js";
 import { descriptionKeyRule } from "../src/shared/rules.js";
-import { freshDb, silentLog } from "./helpers.js";
+import { BACKEND_DIRTY, MERCHANT_DIRTY, freshDb, silentLog } from "./helpers.js";
 
 const END = "2026-09-30";
 
@@ -43,7 +43,7 @@ describe("sync with the sample backend", async () => {
     expect(write.rows[0]).toEqual({ category_name: "Laundry and dry cleaning" });
 
     await sync.run();
-    const after = await db.query("SELECT category_id, category_provenance, backend_dirty, backend_category FROM txn WHERE id = $1", [row.id]);
+    const after = await db.query(`SELECT category_id, category_provenance, ${BACKEND_DIRTY}, backend_category FROM txn WHERE id = $1`, [row.id]);
     expect(after.rows[0]).toEqual({
       category_id: "personal-care.laundry-and-dry-cleaning",
       category_provenance: "manual",
@@ -130,7 +130,7 @@ describe("sync edge cases", async () => {
     adapter.next = { ...adapter.next, txns: [txn({ externalId: "d1", pending: false, ...details, tags: ["date-night", "split"] })] };
     expect(await sync.run()).toMatchObject({ updated: 1 });
     expect((await db.query("SELECT tags FROM txn WHERE external_id = 'd1'")).rows[0]).toEqual({ tags: ["date-night", "split"] });
-    await db.query("DELETE FROM txn WHERE external_id = 'd1'");
+    await db.query("DELETE FROM txn_import WHERE external_id = 'd1'");
   });
 
   it("creates categories the backend invented", async () => {
@@ -190,14 +190,14 @@ describe("merchants filled in by a rule", async () => {
   const csv = (overrides: Partial<BackendTxn> = {}) =>
     txn({ externalId: "c1", pending: false, merchant: null, counterparty: "(no name)", description: "TRADER JOE'S #558", plaid: null, category: null, categoryFromPlaid: false, ...overrides });
   const row = async () =>
-    (await db.query("SELECT merchant, backend_merchant, merchant_provenance, merchant_dirty, category_id, backend_dirty FROM txn WHERE external_id = 'c1'")).rows[0];
+    (await db.query(`SELECT merchant, backend_merchant, merchant_provenance, ${MERCHANT_DIRTY}, category_id, ${BACKEND_DIRTY} FROM txn WHERE external_id = 'c1'`)).rows[0];
 
   it("writes the merchant and the category through, and keeps them once the backend has them", async () => {
     adapter.next = { txns: [csv()], removed: [], cursor: "m0", completeFrom: null };
     await sync.run();
     expect(await row()).toMatchObject({ merchant: null, backend_merchant: null, merchant_provenance: "backend", category_id: null });
 
-    const saved = await inTransaction(db, async (c) =>
+    const saved = await commitAndProject(db, async (c) =>
       saveRule(c, {
         definition: descriptionKeyRule("trader joes", { merchant: "Trader Joe's", categoryId: "food-and-drink.groceries" }),
         applyToPast: true,
@@ -211,20 +211,22 @@ describe("merchants filled in by a rule", async () => {
     expect(await sync.run()).toMatchObject({ updated: 0, pushed: 2 });
     expect(adapter.merchantWrites).toEqual([["c1", "Trader Joe's"]]);
     expect(adapter.writes).toContainEqual(["c1", "Groceries"]);
-    expect(await row()).toMatchObject({ merchant: "Trader Joe's", backend_merchant: "Trader Joe's", merchant_provenance: `rule:${saved.id}`, merchant_dirty: false, backend_dirty: false });
+    // Written: not dirty, though the backend reports it only at the next sync.
+    expect(await row()).toMatchObject({ merchant: "Trader Joe's", backend_merchant: null, merchant_provenance: `rule:${saved.id}`, merchant_dirty: false, backend_dirty: false });
 
-    // Now the backend has them both (and the payee is no longer "(no name)"): nothing to decide
-    // or write again.
+    // Now the backend has them both (and the payee is no longer "(no name)"): the echoes of our
+    // writes, so nothing to decide or write again.
     adapter.next = { txns: [csv({ merchant: "Trader Joe's", counterparty: "Trader Joe's", category: "Groceries" })], removed: [], cursor: "m1", completeFrom: null };
-    expect(await sync.run()).toMatchObject({ updated: 1, ruleChanges: 0, pushed: 0 });
-    expect(await row()).toMatchObject({ merchant: "Trader Joe's", merchant_provenance: `rule:${saved.id}`, merchant_dirty: false });
+    expect(await sync.run()).toMatchObject({ updated: 1, projected: 0, pushed: 0 });
+    expect(await row()).toMatchObject({ merchant: "Trader Joe's", backend_merchant: "Trader Joe's", merchant_provenance: `rule:${saved.id}`, merchant_dirty: false });
+    expect((await db.query("SELECT count(*)::int AS n FROM decision_event WHERE action LIKE 'backend_%'")).rows[0]).toEqual({ n: 0 });
   });
 
   it("keeps a failed merchant write dirty and retries it", async () => {
     adapter.next = { txns: [csv({ externalId: "c2", description: "TRADER JOE'S #561" })], removed: [], cursor: "m2", completeFrom: null };
     adapter.failWrites = true;
     const stats = await sync.run();
-    expect(stats).toMatchObject({ inserted: 1, ruleChanges: 1, pushed: 0, pushFailed: 2 });
+    expect(stats).toMatchObject({ inserted: 1, projected: 1, pushed: 0, pushFailed: 2 });
     adapter.failWrites = false;
     expect(await sync.pushDirty()).toEqual({ pushed: 2, failed: 0 });
     expect(adapter.merchantWrites).toContainEqual(["c2", "Trader Joe's"]);

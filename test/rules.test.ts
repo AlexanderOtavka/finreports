@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { recategorize } from "../src/server/actions.js";
 import { CategoryIndex } from "../src/server/categories.js";
-import { inTransaction, type Db } from "../src/server/db.js";
-import { applyRulesToPending, backfillCandidates, deleteRule, loadActiveRules, saveRule } from "../src/server/rules.js";
+import type { Db } from "../src/server/db.js";
+import { backfillCandidates, deleteRule, loadActiveRules, saveRule } from "../src/server/rules.js";
 import { cleanDescription, descriptionKey, merchantDisplay, merchantKey } from "../src/shared/merchant.js";
 import {
   descriptionKeyRule,
@@ -14,7 +14,8 @@ import {
   type Predicate,
   type RuleDefinition,
 } from "../src/shared/rules.js";
-import { freshDb } from "./helpers.js";
+import { commitAndProject, materialize } from "../src/server/projection/materialize.js";
+import { BACKEND_DIRTY, MERCHANT_DIRTY, freshDb, importTxn } from "./helpers.js";
 
 describe("merchant keys", () => {
   it.each([
@@ -67,23 +68,19 @@ describe("predicates", () => {
   });
 });
 
+const lastEventId = async (db: Db) => Number((await db.query("SELECT coalesce(max(id), 0) AS id FROM decision_event")).rows[0].id);
+
 let seq = 0;
-async function addTxn(db: Db, fields: { merchant?: string | null; description: string; amount?: number; category?: string | null; provenance?: string }) {
+async function addTxn(db: Db, fields: { merchant?: string | null; description: string; amount?: number; category?: string | null; provenance?: "plaid" | "backend" | "manual" }) {
   seq += 1;
-  const res = await db.query<{ id: number }>(
-    `INSERT INTO txn (backend, external_id, date, amount, type, merchant, merchant_key, description, category_id, category_provenance)
-     VALUES ('sample', $1, '2026-05-01', $2, 'withdrawal', $3, $4, $5, $6, $7) RETURNING id`,
-    [
-      `x${seq}`,
-      fields.amount ?? -20,
-      fields.merchant ?? null,
-      merchantKey(fields.merchant ?? null, fields.description),
-      fields.description,
-      fields.category ?? "general-merchandise.other-general-merchandise",
-      fields.provenance ?? "plaid",
-    ],
-  );
-  return res.rows[0]!.id;
+  return importTxn(db, {
+    externalId: `x${seq}`,
+    description: fields.description,
+    amount: fields.amount,
+    merchant: fields.merchant ?? null,
+    category: fields.category === undefined ? "general-merchandise.other-general-merchandise" : fields.category,
+    provenance: fields.provenance ?? "plaid",
+  });
 }
 
 const LAUNDRY = "personal-care.laundry-and-dry-cleaning";
@@ -106,6 +103,7 @@ describe("rules engine", async () => {
   });
 
   it("recategorizing with the merchant toggle creates a rule and backfills, logging every change", async () => {
+    const mark = await lastEventId(db);
     const res = await recategorize(
       db,
       source,
@@ -117,7 +115,7 @@ describe("rules engine", async () => {
     const ruleId = res.rule!.id;
 
     const rows = await db.query<{ id: number; category_id: string; category_provenance: string; backend_dirty: boolean }>(
-      "SELECT id, category_id, category_provenance, backend_dirty FROM txn WHERE id = ANY($1) ORDER BY id",
+      `SELECT id, category_id, category_provenance, ${BACKEND_DIRTY} FROM txn WHERE id = ANY($1) ORDER BY id`,
       [[plaidRow, manualRow, backendRow, source]],
     );
     expect(rows.rows).toEqual([
@@ -127,7 +125,7 @@ describe("rules engine", async () => {
       { id: source, category_id: LAUNDRY, category_provenance: "manual", backend_dirty: true },
     ]);
 
-    const events = await db.query("SELECT action, txn_id, old_category_id, new_category_id, new_provenance, rule_id, ui_context FROM decision_event ORDER BY id");
+    const events = await db.query("SELECT action, txn_id, old_category_id, new_category_id, new_provenance, rule_id, ui_context FROM decision_event WHERE id > $1 ORDER BY id", [mark]);
     expect(events.rows.map((e) => e.action)).toEqual(["recategorize", "rule_create", "rule_backfill", "rule_backfill"]);
     expect(events.rows[0]).toMatchObject({
       txn_id: source,
@@ -141,7 +139,7 @@ describe("rules engine", async () => {
 
   it("the same predicate again updates the rule instead of stacking a second one", async () => {
     const before = await loadActiveRules(db);
-    const saved = await inTransaction(db, (c) =>
+    const saved = await commitAndProject(db, (c) =>
       saveRule(c, {
         definition: merchantRule(null, "SQ *SUDS WASH AND FOLD", "personal-care.other-personal-care"),
         applyToPast: false,
@@ -157,22 +155,20 @@ describe("rules engine", async () => {
     const fresh = await addTxn(db, { description: "SQ *SUDS WASH AND FOLD 5555 BROOKLYN NY" });
     const manual = await addTxn(db, { description: "SQ *SUDS WASH AND FOLD 6666 BROOKLYN NY", provenance: "manual", category: "food-and-drink.coffee" });
     const backend = await addTxn(db, { description: "SQ *SUDS WASH AND FOLD 7777 BROOKLYN NY", provenance: "backend", category: "food-and-drink.coffee" });
-    const changed = await applyRulesToPending(db, categories);
-    expect(changed).toBeGreaterThanOrEqual(1);
-    const rows = await db.query<{ id: number; category_id: string; category_provenance: string; needs_rules: boolean }>(
-      "SELECT id, category_id, category_provenance, needs_rules FROM txn WHERE id = ANY($1) ORDER BY id",
+    const rows = await db.query<{ id: number; category_id: string; category_provenance: string }>(
+      "SELECT id, category_id, category_provenance FROM txn WHERE id = ANY($1) ORDER BY id",
       [[fresh, manual, backend]],
     );
-    expect(rows.rows.map((r) => [r.category_id, r.category_provenance.startsWith("rule:") ? "rule" : r.category_provenance, r.needs_rules])).toEqual([
-      ["personal-care.other-personal-care", "rule", false],
-      ["food-and-drink.coffee", "manual", false],
-      ["food-and-drink.coffee", "backend", false],
+    expect(rows.rows.map((r) => [r.category_id, r.category_provenance.startsWith("rule:") ? "rule" : r.category_provenance])).toEqual([
+      ["personal-care.other-personal-care", "rule"],
+      ["food-and-drink.coffee", "manual"],
+      ["food-and-drink.coffee", "backend"],
     ]);
   });
 
   it("deleting a rule stops it and logs the deletion", async () => {
     const [rule] = await loadActiveRules(db);
-    await inTransaction(db, (c) => deleteRule(c, rule!.id, "owner@example.com"));
+    await commitAndProject(db, (c) => deleteRule(c, rule!.id, "owner@example.com"));
     expect(await loadActiveRules(db)).toHaveLength(0);
     const last = await db.query("SELECT action, rule_id, rule_definition FROM decision_event ORDER BY id DESC LIMIT 1");
     expect(last.rows[0]).toMatchObject({ action: "rule_delete", rule_id: rule!.id });
@@ -227,42 +223,33 @@ describe("rules that set the merchant", async () => {
   /** A transaction as the backend has it: `merchant` is the backend's too. */
   async function add(f: {
     merchant?: string | null;
-    merchantProvenance?: string;
+    merchantProvenance?: "backend" | "manual" | "edited";
     description: string;
     category?: string | null;
-    provenance?: string;
+    provenance?: "plaid" | "backend" | "manual";
     type?: string;
-    needsRules?: boolean;
   }) {
     n += 1;
-    const merchant = f.merchant ?? null;
-    const res = await db.query<{ id: number }>(
-      `INSERT INTO txn (backend, external_id, date, amount, type, merchant, backend_merchant, merchant_key, description,
-         category_id, category_provenance, needs_rules, merchant_provenance)
-       VALUES ('sample', $1, '2025-05-01', -20, $2, $3, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
-      [
-        `m${n}`,
-        f.type ?? "withdrawal",
-        merchant,
-        merchantKey(merchant, f.description),
-        f.description,
-        f.category ?? null,
-        f.provenance ?? (f.category ? "plaid" : null),
-        f.needsRules ?? false,
-        f.merchantProvenance ?? "backend",
-      ],
-    );
-    return res.rows[0]!.id;
+    return importTxn(db, {
+      externalId: `m${n}`,
+      date: "2025-05-01",
+      description: f.description,
+      type: f.type,
+      merchant: f.merchant ?? null,
+      merchantProvenance: f.merchantProvenance,
+      category: f.category ?? null,
+      provenance: f.provenance ?? (f.category ? "plaid" : null),
+    });
   }
   const row = async (id: number) =>
     (
       await db.query(
-        "SELECT merchant, merchant_key, merchant_provenance, merchant_dirty, category_id, category_provenance, backend_dirty FROM txn WHERE id = $1",
+        `SELECT merchant, merchant_key, merchant_provenance, ${MERCHANT_DIRTY}, category_id, category_provenance, ${BACKEND_DIRTY} FROM txn WHERE id = $1`,
         [id],
       )
     ).rows[0];
   const save = (definition: RuleDefinition, applyToPast = true) =>
-    inTransaction(db, (c) => saveRule(c, { definition, applyToPast, actor: "owner@example.com", uiContext: { surface: "rules-builder" }, categories }));
+    commitAndProject(db, (c) => saveRule(c, { definition, applyToPast, actor: "owner@example.com", uiContext: { surface: "rules-builder" }, categories }));
 
   const csvA = await add({ description: "TRADER JOE'S #558" });
   const csvB = await add({ description: "TRADER JOE'S #561" });
@@ -287,6 +274,7 @@ describe("rules that set the merchant", async () => {
   });
 
   it("backfills both, marks both for write-through, and logs the merchant", async () => {
+    const mark = await lastEventId(db);
     const saved = await save(rule);
     expect(saved).toMatchObject({ action: "rule_create", version: 1, backfilled: 5 });
     const p = `rule:${saved.id}`;
@@ -305,8 +293,8 @@ describe("rules that set the merchant", async () => {
     expect(await row(byHand)).toMatchObject({ merchant: "Joe's Corner", merchant_provenance: "manual", merchant_dirty: false, category_id: GROCERIES });
     expect(await row(transfer)).toMatchObject({ merchant: null, category_id: null });
 
-    const events = await db.query("SELECT action, txn_id, old_merchant, new_merchant, old_category_id, new_category_id, new_provenance, schema_version FROM decision_event ORDER BY id");
-    expect(events.rows[0]).toMatchObject({ action: "rule_create", txn_id: null, old_merchant: null, new_merchant: "Trader Joe's", new_category_id: GROCERIES, schema_version: 3 });
+    const events = await db.query("SELECT action, txn_id, old_merchant, new_merchant, old_category_id, new_category_id, new_provenance, schema_version FROM decision_event WHERE id > $1 ORDER BY id", [mark]);
+    expect(events.rows[0]).toMatchObject({ action: "rule_create", txn_id: null, old_merchant: null, new_merchant: "Trader Joe's", new_category_id: GROCERIES, schema_version: 4 });
     const backfills = new Map(events.rows.slice(1).map((e) => [e.txn_id, e]));
     expect(backfills.get(csvA)).toMatchObject({ action: "rule_backfill", old_merchant: null, new_merchant: "Trader Joe's", old_category_id: null, new_category_id: GROCERIES, new_provenance: p });
     expect(backfills.get(manual)).toMatchObject({ old_merchant: null, new_merchant: "Trader Joe's", old_category_id: "food-and-drink.coffee", new_category_id: "food-and-drink.coffee", new_provenance: "manual" });
@@ -323,8 +311,7 @@ describe("rules that set the merchant", async () => {
   });
 
   it("after a sync: the merchant first, then the newest rule for a category", async () => {
-    const fresh = await add({ description: "TRADER JOE'S #570", needsRules: true });
-    expect(await applyRulesToPending(db, categories)).toBe(1);
+    const fresh = await add({ description: "TRADER JOE'S #570" });
     const rules = await loadActiveRules(db);
     expect(await row(fresh)).toMatchObject({
       merchant: "Trader Joe's",
@@ -347,8 +334,7 @@ describe("rules that set the merchant", async () => {
   });
 
   it("after a sync, leaves a merchant renamed in the ledger alone; a backfill someone asks for does not", async () => {
-    const edited = await add({ merchant: "TJ's", merchantProvenance: "edited", description: "TRADER JOE'S #580", needsRules: true });
-    await applyRulesToPending(db, categories);
+    const edited = await add({ merchant: "TJ's", merchantProvenance: "edited", description: "TRADER JOE'S #580" });
     expect(await row(edited)).toMatchObject({ merchant: "TJ's", merchant_provenance: "edited" });
     // Saving the rule that names Trader Joe's again, applied to the past, does.
     const named = (await loadActiveRules(db)).find((r) => ruleActions(r.definition).merchant === "Trader Joe's")!;

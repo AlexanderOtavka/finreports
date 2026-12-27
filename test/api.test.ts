@@ -304,7 +304,8 @@ describe("API (sample backend, dev auth bypass)", async () => {
 
     const exported = await app.inject({ method: "GET", url: "/reports/api/decision-events.jsonl", headers: { host: "localhost" } });
     expect(exported.headers["content-type"]).toContain("application/x-ndjson");
-    const events = exported.body.trim().split("\n").map((l) => JSON.parse(l));
+    // Not the taxonomy seeding: the decisions made here.
+    const events = exported.body.trim().split("\n").map((l) => JSON.parse(l)).filter((e) => !String(e.actor).startsWith("system:"));
     expect(events.map((e) => e.action)).toEqual(["recategorize", "rule_create", ...Array(count).fill("rule_backfill")]);
     expect(events[0]).toMatchObject({
       actor: "dev@localhost",

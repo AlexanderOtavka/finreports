@@ -2,26 +2,29 @@ import { describe, expect, it } from "vitest";
 import { recategorize } from "../src/server/actions.js";
 import { buildGroups } from "../src/server/builder.js";
 import { CategoryIndex } from "../src/server/categories.js";
-import { inTransaction, type Db } from "../src/server/db.js";
-import { applyRulesToPending, deleteRule, listRules, ruleTransactions, saveRule } from "../src/server/rules.js";
+import type { Db } from "../src/server/db.js";
+import { commitAndProject, materialize } from "../src/server/projection/materialize.js";
+import { deleteRule, listRules, ruleTransactions, saveRule } from "../src/server/rules.js";
 import { toDto, type TxnRow } from "../src/server/txns.js";
-import { merchantKey } from "../src/shared/merchant.js";
 import { evaluate, giftRule, giftRuleParts, ruleDefinitionSchema } from "../src/shared/rules.js";
-import { freshDb } from "./helpers.js";
+import { freshDb, importTxn } from "./helpers.js";
 
 const ME = "me@example.com";
 
 let seq = 0;
-async function addTxn(db: Db, fields: { date: string; description: string; merchant?: string | null; type?: string; needsRules?: boolean }) {
+async function addTxn(db: Db, fields: { date: string; description: string; merchant?: string | null; type?: string }) {
   seq += 1;
-  const res = await db.query<{ id: number }>(
-    `INSERT INTO txn (backend, external_id, date, amount, type, merchant, backend_merchant, merchant_key, description,
-       category_id, category_provenance, website, notes, needs_rules)
-     VALUES ('sample', $1, $2, -84.2, $3, $4, $4, $5, $6, 'general-merchandise.other-general-merchandise', 'plaid',
-       'https://example.com', 'for the anniversary', $7) RETURNING id`,
-    [`g${seq}`, fields.date, fields.type ?? "withdrawal", fields.merchant ?? null, merchantKey(fields.merchant ?? null, fields.description), fields.description, fields.needsRules ?? false],
-  );
-  return res.rows[0]!.id;
+  return importTxn(db, {
+    externalId: `g${seq}`,
+    date: fields.date,
+    amount: -84.2,
+    type: fields.type,
+    merchant: fields.merchant ?? null,
+    description: fields.description,
+    category: "general-merchandise.other-general-merchandise",
+    provenance: "plaid",
+    extra: { website: "https://example.com", notes: "for the anniversary" },
+  });
 }
 
 const row = async (db: Db, id: number) => (await db.query<TxnRow>("SELECT * FROM txn WHERE id = $1", [id])).rows[0]!;
@@ -63,7 +66,7 @@ describe("gifts", async () => {
   let ruleId = 0;
 
   it("a gift rule marks what it matches in its dates, never a transfer", async () => {
-    const saved = await inTransaction(db, (c) =>
+    const saved = await commitAndProject(db, (c) =>
       saveRule(c, { definition: giftRule({ from: "2026-11-01", to: "2026-11-15", contains: "etsy" }), applyToPast: true, actor: ME, categories }),
     );
     ruleId = saved.id;
@@ -83,16 +86,16 @@ describe("gifts", async () => {
   });
 
   it("leaves gifts out of the rules builder's groups and look-alikes", async () => {
-    await db.query("UPDATE txn SET category_id = NULL, category_provenance = NULL WHERE id = $1", [inside]);
-    const all = (await db.query<TxnRow>("SELECT * FROM txn")).rows;
+    // As if uncategorized, so that it would be in a group.
+    const all = (await db.query<TxnRow>("SELECT * FROM txn")).rows.map((r) =>
+      r.id === inside ? { ...r, category_id: null, category_provenance: null } : r,
+    );
     expect(JSON.stringify(buildGroups(all))).not.toContain("5678");
-    await db.query("UPDATE txn SET category_id = 'general-merchandise.other-general-merchandise', category_provenance = 'plaid' WHERE id = $1", [inside]);
   });
 
   it("marks new transactions in its dates as they sync, and not the ones outside", async () => {
-    const later = await addTxn(db, { date: "2026-11-12", merchant: null, description: "PAYPAL *ETSY 99", needsRules: true });
-    const after = await addTxn(db, { date: "2026-11-20", merchant: "Etsy", description: "ETSY.COM 1", needsRules: true });
-    await applyRulesToPending(db, categories);
+    const later = await addTxn(db, { date: "2026-11-12", merchant: null, description: "PAYPAL *ETSY 99" });
+    const after = await addTxn(db, { date: "2026-11-20", merchant: "Etsy", description: "ETSY.COM 1" });
     expect((await row(db, later)).gift).toBe(true);
     expect((await row(db, after)).gift).toBe(false);
   });
@@ -100,8 +103,9 @@ describe("gifts", async () => {
   it("unmarked by hand, the rules leave it alone, and the log says so", async () => {
     const res = await recategorize(db, inside, { gift: false }, ME);
     expect(res.txn).toMatchObject({ merchant: "Etsy", gift: false, giftSource: "manual:off" });
-    await db.query("UPDATE txn SET needs_rules = true WHERE id = $1", [inside]);
-    await applyRulesToPending(db, categories);
+    // The backend changes it: the rules look at it again, and leave the mark by hand alone.
+    await db.query("UPDATE txn_import SET description = 'ETSY.COM 5679', rules_input_at = now(), input_xid = pg_current_xact_id() WHERE id = $1", [inside]);
+    await materialize(db);
     expect(await row(db, inside)).toMatchObject({ gift: false, gift_source: "manual:off" });
     const events = await db.query("SELECT action FROM decision_event WHERE txn_id = $1 ORDER BY id", [inside]);
     expect(events.rows).toEqual([{ action: "gift" }, { action: "ungift" }]);
@@ -115,22 +119,22 @@ describe("gifts", async () => {
 
   it("moving a gift rule's dates unmarks what it no longer matches; deleting it unmarks nothing", async () => {
     const later = (await db.query<{ id: number }>("SELECT id FROM txn WHERE description = 'PAYPAL *ETSY 99'")).rows[0]!.id;
-    const saved = await inTransaction(db, (c) =>
+    const saved = await commitAndProject(db, (c) =>
       saveRule(c, { ruleId, definition: giftRule({ from: "2026-11-10", to: "2026-11-15", contains: "etsy" }), applyToPast: true, actor: ME, categories }),
     );
     expect(saved.action).toBe("rule_update");
     expect(await row(db, later)).toMatchObject({ gift: true });
-    const moved = await inTransaction(db, (c) =>
+    const moved = await commitAndProject(db, (c) =>
       saveRule(c, { ruleId, definition: giftRule({ from: "2026-11-13", to: "2026-11-15", contains: "etsy" }), applyToPast: true, actor: ME, categories }),
     );
     expect(moved.backfilled).toBe(1);
     expect(await row(db, later)).toMatchObject({ gift: false, gift_source: null });
 
-    await inTransaction(db, (c) =>
+    await commitAndProject(db, (c) =>
       saveRule(c, { ruleId, definition: giftRule({ from: "2026-11-01", to: "2026-11-15", contains: "etsy" }), applyToPast: true, actor: ME, categories }),
     );
     expect((await row(db, later)).gift).toBe(true);
-    await inTransaction(db, (c) => deleteRule(c, ruleId, ME));
+    await commitAndProject(db, (c) => deleteRule(c, ruleId, ME));
     expect((await row(db, later)).gift).toBe(true);
   });
 });

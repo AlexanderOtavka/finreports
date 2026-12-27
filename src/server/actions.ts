@@ -1,21 +1,22 @@
 import type { RecategorizeRequest, RecategorizeResponse, SuggestionsDto } from "../shared/api.js";
-import { merchantKey } from "../shared/merchant.js";
 import { merchantRule } from "../shared/rules.js";
-import { CategoryIndex, lockCategories } from "./categories.js";
-import { inTransaction, type Db, type Queryable } from "./db.js";
+import { CategoryIndex } from "./categories.js";
+import type { Db, Queryable } from "./db.js";
 import { appendDecision } from "./decisions.js";
 import { HttpError } from "./errors.js";
 import { candidatesForTxn } from "./builder.js";
-import { applyRulesToPending, parseDefinition, saveRule } from "./rules.js";
+import { commitAndProject } from "./projection/materialize.js";
+import { parseDefinition, saveRule } from "./rules.js";
 import { snapshot, toDto, type TxnRow } from "./txns.js";
 
 /**
  * A person changes a transaction: its category (from now on `manual`: rules never touch it
  * again), its merchant (`manual` too), or both; marks it as a gift or takes the mark off
  * (`manual`: the gift rules leave it alone from then on); and, optionally, saves a rule for the
- * transactions like it at the same time. The decision is logged with a snapshot. All of it in
- * one database transaction; the write-through to the backend follows (see
- * SyncService.pushDirty).
+ * transactions like it at the same time. Each is a decision, logged with a snapshot, all in one
+ * database transaction. Nothing is written to the transaction itself: the projection,
+ * brought up to date once this commits, reads the decisions. The write-through to the backend
+ * follows (see SyncService.pushDirty).
  */
 export async function recategorize(
   db: Db,
@@ -23,50 +24,30 @@ export async function recategorize(
   req: RecategorizeRequest,
   actor: string,
 ): Promise<RecategorizeResponse> {
-  return inTransaction(db, async (client) => {
-    await lockCategories(client, "shared");
+  const ruleResult = await commitAndProject(db, async (client) => {
     const categories = await CategoryIndex.load(client);
     if (req.categoryId !== undefined && !categories.has(req.categoryId)) throw new HttpError(400, "unknown category");
-    const found = await client.query<TxnRow>("SELECT * FROM txn WHERE id = $1 AND deleted_at IS NULL FOR UPDATE", [txnId]);
+    const found = await client.query<TxnRow>("SELECT * FROM txn WHERE id = $1 AND deleted_at IS NULL", [txnId]);
     const before = found.rows[0];
     if (!before) throw new HttpError(404, "no such transaction");
     const merchant = req.merchant?.trim();
     if (merchant !== undefined && before.type === "transfer") throw new HttpError(400, "a transfer has no merchant");
-    // Parsed before anything changes, so a bad rule changes nothing.
+    // Parsed before anything is logged, so a bad rule changes nothing.
     const rule = req.rule ? parseDefinition(req.rule.definition, categories) : null;
     if (req.merchantRule && req.categoryId === undefined) throw new HttpError(400, "a merchant rule needs a category");
     if (req.gift === true && before.type === "transfer") throw new HttpError(400, "a transfer is not a gift");
 
     const giftSource = req.gift === undefined ? undefined : req.gift ? "manual" : "manual:off";
     if (giftSource !== undefined && giftSource !== before.gift_source) {
-      await client.query("UPDATE txn SET gift_source = $2 WHERE id = $1", [txnId, giftSource]);
-      if (req.gift !== before.gift) {
-        await appendDecision(client, {
-          actor,
-          action: req.gift ? "gift" : "ungift",
-          txnId,
-          txnSnapshot: snapshot(before),
-          uiContext: req.uiContext,
-        });
-      }
+      await appendDecision(client, {
+        actor,
+        action: req.gift ? "gift" : "ungift",
+        txnId,
+        txnSnapshot: snapshot(before),
+        uiContext: req.uiContext,
+      });
     }
 
-    if (req.categoryId !== undefined) {
-      await client.query(
-        `UPDATE txn SET category_id = $2, category_provenance = 'manual', category_set_at = now(),
-           backend_dirty = ($3::text IS DISTINCT FROM backend_category), needs_rules = false
-         WHERE id = $1`,
-        [txnId, req.categoryId, categories.nameFor(req.categoryId)],
-      );
-    }
-    if (merchant !== undefined) {
-      // With no category chosen, the category rules get a look at the new merchant.
-      await client.query(
-        `UPDATE txn SET merchant = $2, merchant_key = $3, merchant_provenance = 'manual', needs_rules = needs_rules OR $4
-         WHERE id = $1`,
-        [txnId, merchant, merchantKey(merchant, before.description), req.categoryId === undefined],
-      );
-    }
     if (req.categoryId !== undefined || merchant !== undefined) {
       await appendDecision(client, {
         actor,
@@ -77,7 +58,7 @@ export async function recategorize(
         oldProvenance: before.category_provenance,
         newCategoryId: req.categoryId ?? before.category_id,
         newProvenance: req.categoryId !== undefined ? "manual" : before.category_provenance,
-        ...(merchant !== undefined ? { oldMerchant: before.merchant, newMerchant: merchant } : {}),
+        ...(merchant !== undefined ? { oldMerchant: before.merchant, newMerchant: merchant, payload: { merchant } } : {}),
         uiContext: req.uiContext,
       });
     }
@@ -95,10 +76,10 @@ export async function recategorize(
       });
       response.rule = { id: saved.id, version: saved.version, backfilled: saved.backfilled };
     }
-    if (merchant !== undefined && req.categoryId === undefined) await applyRulesToPending(client, categories);
-    const after = await client.query<TxnRow>("SELECT * FROM txn WHERE id = $1", [txnId]);
-    return { txn: toDto(after.rows[0]!), ...response };
+    return response;
   });
+  const after = await db.query<TxnRow>("SELECT * FROM txn WHERE id = $1", [txnId]);
+  return { txn: toDto(after.rows[0]!), ...ruleResult };
 }
 
 /**
